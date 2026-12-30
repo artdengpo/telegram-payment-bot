@@ -92,7 +92,7 @@ telegram-payment-bot/
 
 **ССЫЛКА НА БОТА:**
 
-[ОТКРЫТЬ TELEGRAM-БОТА](https://t.me/ВСТАВИТЬ_USERNAME_БОТА)
+[ОТКРЫТЬ TELEGRAM-БОТА](https://t.me/@pay_order_sbp_bot)
 
 ## УСТАНОВКА И ЗАПУСК
 
