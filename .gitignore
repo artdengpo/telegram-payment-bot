@@ -1,0 +1,64 @@
+# Секреты
+.env
+.env.*
+!.env.example
+
+# Python
+__pycache__/
+*.py[cod]
+*.pyo
+
+# Виртуальное окружение
+.venv/
+venv/
+env/
+
+# PyCharm
+.idea/
+.vscode/
+
+# SQLite
+*.db
+*.db3
+*.sqlite
+*.sqlite3
+*.sqlite*
+
+# Данные и QR
+data/*
+!data/.gitkeep
+
+assets/*
+!assets/.gitkeep
+
+# Выгрузки
+*.csv
+*.xlsx
+
+# Резервные копии
+*.bak
+*.backup
+*.old
+
+# Логи
+*.log
+logs/
+
+# Сертификаты и ключи
+*.pem
+*.key
+*.crt
+*.p12
+*.pfx
+
+# Временные файлы
+*.tmp
+*.temp
+
+# Архивы
+*.zip
+
+# Тестирование
+.pytest_cache/
+.coverage
+htmlcov/
