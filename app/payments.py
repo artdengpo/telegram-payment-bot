@@ -1,10 +1,12 @@
 """Экран оплаты, QR-код и банковские ссылки."""
 
+import html
 import logging
 
 from pathlib import Path
 from urllib.parse import urlsplit
 
+from aiogram.enums import ParseMode
 from aiogram.exceptions import TelegramBadRequest
 from aiogram.types import FSInputFile, Message
 
@@ -22,16 +24,10 @@ def is_valid_payment_url(value: str) -> bool:
     if not isinstance(value, str):
         return False
 
-    if not value or len(value) > 2048:
+    if not value or len(value) > 2048 or "\\" in value:
         return False
 
-    if "\\" in value:
-        return False
-
-    if any(
-        character.isspace() or ord(character) < 33
-        for character in value
-    ):
+    if any(character.isspace() or ord(character) < 33 for character in value):
         return False
 
     try:
@@ -41,16 +37,10 @@ def is_valid_payment_url(value: str) -> bool:
     except ValueError:
         return False
 
-    if parts.scheme.lower() != "https":
-        return False
-
-    if not hostname:
+    if parts.scheme.lower() != "https" or not hostname:
         return False
 
     if parts.username is not None or parts.password is not None:
-        return False
-
-    if "@" in parts.netloc:
         return False
 
     try:
@@ -69,10 +59,7 @@ def is_valid_payment_url(value: str) -> bool:
             or len(label) > 63
             or label.startswith("-")
             or label.endswith("-")
-            or not all(
-                character.isalnum() or character == "-"
-                for character in label
-            )
+            or not all(c.isalnum() or c == "-" for c in label)
         ):
             return False
 
@@ -88,58 +75,65 @@ def payment_text(
     alfa_url: str,
     vtb_url: str,
 ) -> str:
-    """Формирует клиентское сообщение об оплате."""
+    """Формирует HTML-сообщение об оплате."""
 
     if not isinstance(price_rub, int) or price_rub <= 0:
-        raise ValueError(
-            "Некорректная стоимость заявки"
-        )
+        raise ValueError("Некорректная стоимость заявки")
 
     if not 1 <= qr_valid_days <= 3650:
-        raise ValueError(
-            "Некорректный срок действия QR-кода"
-        )
+        raise ValueError("Некорректный срок действия QR-кода")
 
     lines = [
-        "ОПЛАТА ЗАЯВКИ",
+        "<b>Оплата заявки</b>",
         "",
-        f"Стоимость: {price_rub:.2f} ₽",
-        f"Номер QR-кода: {qr_number or 'Не указан'}",
-        f"Срок действия QR-кода: {qr_valid_days} дней",
+        f"<b>К оплате: {price_rub} ₽</b>",
         "",
-        "Ссылка на оплату:",
-        payment_url or "Платёжная ссылка пока не настроена.",
-        "",
-        "Для оплаты через приложения без сертификатов Минцифры:",
+        "Отсканируйте QR-код выше или выберите удобный способ оплаты.",
     ]
 
-    bank_links = (
+    bank_links = [
+        ("СБП", payment_url),
         ("Т-Банк", tbank_url),
         ("Альфа-Банк", alfa_url),
         ("ВТБ", vtb_url),
-    )
+    ]
+
+    available_links = []
 
     for bank_name, bank_url in bank_links:
-        if bank_url:
-            lines.append(
-                f"{bank_name}: {bank_url}"
+        if bank_url and is_valid_payment_url(bank_url):
+            safe_url = html.escape(bank_url, quote=True)
+            available_links.append(
+                f'<a href="{safe_url}">{html.escape(bank_name)}</a>'
             )
+
+    if available_links:
+        lines.extend([
+            "",
+            "<b>Оплатить через банк:</b>",
+            " · ".join(available_links),
+        ])
+
+    if qr_number:
+        lines.extend([
+            "",
+            f"<b>Номер QR-кода:</b> {html.escape(qr_number)}",
+            f"<b>Срок действия:</b> {qr_valid_days} дней",
+        ])
 
     lines.extend([
         "",
-        "Как оплатить:",
-        "1. Отсканируйте QR-код или откройте ссылку на оплату.",
-        "2. Проверьте сумму и получателя.",
-        "3. Подтвердите оплату в приложении банка.",
-        "4. Сохраните чек до проверки платежа.",
+        "<b>После оплаты</b>",
+        "Проверьте сумму и получателя перед подтверждением перевода.",
+        "Сохраните чек до подтверждения платежа.",
+        "",
+        "<i>Сообщение об успешной оплате придёт после проверки поступления денег.</i>",
     ])
 
     return "\n".join(lines)
 
 
-async def get_payment_links(
-    db: Database,
-) -> dict[str, str]:
+async def get_payment_links(db: Database) -> dict[str, str]:
     """Получает и проверяет банковские ссылки из SQLite."""
 
     links: dict[str, str] = {}
@@ -149,7 +143,6 @@ async def get_payment_links(
 
         if value and is_valid_payment_url(value):
             links[key] = value
-
         elif value:
             logger.warning(
                 "Некорректная ссылка в настройке %s",
@@ -165,9 +158,7 @@ async def get_qr_path(
 ) -> Path | None:
     """Получает безопасный путь к QR-коду."""
 
-    qr_filename = await db.get_setting(
-        "qr_filename"
-    )
+    qr_filename = await db.get_setting("qr_filename")
 
     if not qr_filename:
         qr_filename = settings.qr_filename
@@ -177,18 +168,11 @@ async def get_qr_path(
             qr_filename,
             variable_name="QR_FILENAME",
         )
-
     except RuntimeError:
-        logger.warning(
-            "Некорректный путь к QR-коду"
-        )
+        logger.warning("Некорректный путь к QR-коду")
         return None
 
-    if qr_path.suffix.lower() not in {
-        ".jpg",
-        ".jpeg",
-        ".png",
-    }:
+    if qr_path.suffix.lower() not in {".jpg", ".jpeg", ".png"}:
         return None
 
     if not qr_path.is_file():
@@ -206,44 +190,18 @@ async def show_payment_screen(
 
     links = await get_payment_links(db)
 
-    payment_url = links.get(
-        "link_sbp",
-        "",
-    )
-
-    tbank_url = links.get(
-        "link_tbank",
-        "",
-    )
-
-    alfa_url = links.get(
-        "link_alfa",
-        "",
-    )
-
-    vtb_url = links.get(
-        "link_vtb",
-        "",
-    )
-
-    keyboard = payment_keyboard(
-        links,
-    )
-
     text = payment_text(
         price_rub=settings.price_rub,
         qr_number=settings.payment_qr_number,
         qr_valid_days=settings.payment_qr_valid_days,
-        payment_url=payment_url,
-        tbank_url=tbank_url,
-        alfa_url=alfa_url,
-        vtb_url=vtb_url,
+        payment_url=links.get("link_sbp", ""),
+        tbank_url=links.get("link_tbank", ""),
+        alfa_url=links.get("link_alfa", ""),
+        vtb_url=links.get("link_vtb", ""),
     )
 
-    qr_path = await get_qr_path(
-        db,
-        settings,
-    )
+    keyboard = payment_keyboard(links)
+    qr_path = await get_qr_path(db, settings)
 
     if qr_path is not None:
         try:
@@ -256,6 +214,7 @@ async def show_payment_screen(
                 await message.answer_photo(
                     photo=photo,
                     caption=text,
+                    parse_mode=ParseMode.HTML,
                     reply_markup=keyboard,
                 )
             else:
@@ -266,6 +225,7 @@ async def show_payment_screen(
 
                 await message.answer(
                     text,
+                    parse_mode=ParseMode.HTML,
                     reply_markup=keyboard,
                 )
 
@@ -278,21 +238,16 @@ async def show_payment_screen(
             )
 
     await message.answer(
-        text + "\n\n"
-        "QR-код сейчас недоступен. "
-        "Используйте платёжные ссылки выше.",
+        text + "\n\n<i>QR-код сейчас недоступен. Используйте ссылки выше.</i>",
+        parse_mode=ParseMode.HTML,
         reply_markup=keyboard,
     )
 
 
-async def details_text(
-    db: Database,
-) -> str:
+async def details_text(db: Database) -> str:
     """Возвращает реквизиты для перевода."""
 
-    details = await db.get_setting(
-        "payment_details"
-    )
+    details = await db.get_setting("payment_details")
 
     if not details:
         return (
@@ -301,27 +256,20 @@ async def details_text(
         )
 
     return (
-        "Реквизиты для перевода:\n\n"
-        f"{details}"
+        f"<b>Реквизиты для перевода:</b>\n\n"
+        f"{html.escape(details)}"
     )
 
 
-async def help_text(
-    db: Database,
-) -> str:
+async def help_text(db: Database) -> str:
     """Возвращает контакт поддержки."""
 
-    contact = await db.get_setting(
-        "support_contact"
-    )
+    contact = await db.get_setting("support_contact")
 
     if not contact:
-        return (
-            "Контакт поддержки пока не указан. "
-            "Попробуйте позднее."
-        )
+        return "Контакт поддержки пока не указан. Попробуйте позднее."
 
     return (
-        "Связаться с поддержкой:\n\n"
-        f"{contact}"
+        f"<b>Поддержка:</b>\n\n"
+        f"{html.escape(contact)}"
     )

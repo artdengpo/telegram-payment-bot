@@ -17,6 +17,8 @@ from aiogram.fsm.context import FSMContext
 from aiogram.types import (
     BufferedInputFile,
     CallbackQuery,
+    InlineKeyboardButton,
+    InlineKeyboardMarkup,
     Message,
 )
 
@@ -359,6 +361,170 @@ async def is_closed_chat(
 
     return True
 
+ADMIN_USERS_PAGE_SIZE = 5
+
+PAYMENT_STATUS_LABELS = {
+    "pending": "Ожидает проверки",
+    "paid": "Оплачено",
+    "rejected": "Отклонено",
+}
+
+PAYMENT_STATUS_SHORT = {
+    "pending": "⏳ Ожидает",
+    "paid": "✅ Оплачено",
+    "rejected": "❌ Отклонено",
+}
+
+
+def format_rub(value: int) -> str:
+    """Форматирует сумму в рублях."""
+
+    return f"{int(value or 0):,}".replace(",", " ") + " ₽"
+
+
+def admin_users_keyboard(
+    rows: list[dict],
+    page: int,
+    total_pages: int,
+) -> InlineKeyboardMarkup:
+    """Создаёт клавиатуру списка пользователей."""
+
+    keyboard = []
+
+    for row in rows:
+        name = (
+            f"{row['last_name']} {row['first_name']}"
+        ).strip()
+
+        if len(name) > 42:
+            name = name[:41] + "…"
+
+        status = PAYMENT_STATUS_SHORT.get(
+            row["payment_status"],
+            "Нет платежа",
+        )
+
+        keyboard.append([
+            InlineKeyboardButton(
+                text=f"{name} · {status}",
+                callback_data=(
+                    f"admin:user:{row['tg_id']}:{page}"
+                ),
+            )
+        ])
+
+    navigation = []
+
+    if page > 0:
+        navigation.append(
+            InlineKeyboardButton(
+                text="⬅️ Назад",
+                callback_data=f"admin:users:{page - 1}",
+            )
+        )
+
+    if page + 1 < total_pages:
+        navigation.append(
+            InlineKeyboardButton(
+                text="Вперёд ➡️",
+                callback_data=f"admin:users:{page + 1}",
+            )
+        )
+
+    if navigation:
+        keyboard.append(navigation)
+
+    keyboard.append([
+        InlineKeyboardButton(
+            text="↻ Обновить список",
+            callback_data=f"admin:users:{page}",
+        )
+    ])
+
+    return InlineKeyboardMarkup(
+        inline_keyboard=keyboard,
+    )
+
+
+def admin_user_back_keyboard(
+    page: int,
+) -> InlineKeyboardMarkup:
+    """Кнопка возврата к списку пользователей."""
+
+    return InlineKeyboardMarkup(
+        inline_keyboard=[
+            [
+                InlineKeyboardButton(
+                    text="⬅️ Вернуться к заявкам",
+                    callback_data=f"admin:users:{page}",
+                )
+            ]
+        ]
+    )
+
+
+async def show_admin_users(
+    message: Message,
+    db: Database,
+    page: int = 0,
+    edit: bool = False,
+) -> None:
+    """Показывает страницу заявок."""
+
+    total, rows = await db.get_admin_users_page(
+        page,
+        ADMIN_USERS_PAGE_SIZE,
+    )
+
+    total_pages = max(
+        1,
+        (total + ADMIN_USERS_PAGE_SIZE - 1)
+        // ADMIN_USERS_PAGE_SIZE,
+    )
+
+    if page >= total_pages:
+        page = total_pages - 1
+
+        total, rows = await db.get_admin_users_page(
+            page,
+            ADMIN_USERS_PAGE_SIZE,
+        )
+
+    if rows:
+        message_text = (
+            "📋 СПИСОК ЗАЯВОК\n\n"
+            f"Всего пользователей: {total}\n"
+            f"Страница: {page + 1}/{total_pages}\n\n"
+            "Выберите пользователя:"
+        )
+    else:
+        message_text = (
+            "📋 СПИСОК ЗАЯВОК\n\n"
+            "Пока нет зарегистрированных пользователей."
+        )
+
+    keyboard = admin_users_keyboard(
+        rows,
+        page,
+        total_pages,
+    )
+
+    if edit:
+        try:
+            await message.edit_text(
+                message_text,
+                reply_markup=keyboard,
+            )
+        except TelegramBadRequest:
+            await message.answer(
+                message_text,
+                reply_markup=keyboard,
+            )
+    else:
+        await message.answer(
+            message_text,
+            reply_markup=keyboard,
+        )
 
 def create_admin_router() -> Router:
     """Создаёт маршрутизатор административной панели."""
@@ -393,11 +559,187 @@ def create_admin_router() -> Router:
             "установить банковскую ссылку\n"
             "/setcontact <контакт> — изменить контакт поддержки\n"
             "/setdetails <текст> — изменить реквизиты\n"
+            "/users — просмотреть заявки пользователей\n"
+            "/stats — посмотреть статистику бота\n"
             "/export — отправить CSV и XLSX в админ-чат\n"
             "/cancel — отменить текущее действие\n\n"
             "Для удаления банковской ссылки укажите вместо URL символ -."
         )
 
+    @router.message(Command("stats"))
+    async def admin_stats(
+        message: Message,
+        state: FSMContext,
+        db: Database,
+    ) -> None:
+        """Показывает статистику бота."""
+
+        await state.clear()
+
+        stats = await db.get_admin_stats()
+
+        pending_amount = (
+            f"{stats['pending_amount']:,}".replace(",", " ")
+        )
+
+        paid_amount = (
+            f"{stats['paid_amount']:,}".replace(",", " ")
+        )
+
+        await message.answer(
+            "📊 СТАТИСТИКА БОТА\n\n"
+            f"Всего анкет: {stats['users_total']}\n"
+            f"Всего платежей: {stats['payments_total']}\n\n"
+            "Ожидают проверки:\n"
+            f"{stats['pending_count']} "
+            f"на сумму {pending_amount} ₽\n\n"
+            "Оплачено:\n"
+            f"{stats['paid_count']} "
+            f"на сумму {paid_amount} ₽\n\n"
+            f"Отклонено: {stats['rejected_count']}"
+        )
+
+    @router.message(Command("users"))
+    async def admin_users(
+        message: Message,
+        state: FSMContext,
+        db: Database,
+    ) -> None:
+        """Открывает список заявок."""
+
+        await state.clear()
+
+        await show_admin_users(
+            message,
+            db,
+        )
+
+    @router.callback_query(
+        F.data.startswith("admin:users:")
+    )
+    async def admin_users_page(
+        callback: CallbackQuery,
+        db: Database,
+    ) -> None:
+        """Переключает страницы списка заявок."""
+
+        if not isinstance(callback.message, Message):
+            await callback.answer(
+                "Сообщение недоступно.",
+                show_alert=True,
+            )
+            return
+
+        try:
+            page = int(
+                (callback.data or "").split(":")[2]
+            )
+
+            if page < 0:
+                raise ValueError
+
+        except (ValueError, IndexError):
+            await callback.answer(
+                "Некорректная страница.",
+                show_alert=True,
+            )
+            return
+
+        await callback.answer()
+
+        await show_admin_users(
+            callback.message,
+            db,
+            page,
+            edit=True,
+        )
+
+    @router.callback_query(
+        F.data.startswith("admin:user:")
+    )
+    async def admin_user_detail(
+        callback: CallbackQuery,
+        db: Database,
+    ) -> None:
+        """Показывает подробную информацию о заявке."""
+
+        if not isinstance(callback.message, Message):
+            await callback.answer(
+                "Сообщение недоступно.",
+                show_alert=True,
+            )
+            return
+
+        try:
+            parts = (callback.data or "").split(":")
+            tg_id = int(parts[2])
+            page = int(parts[3])
+
+            if tg_id <= 0 or page < 0:
+                raise ValueError
+
+        except (ValueError, IndexError):
+            await callback.answer(
+                "Некорректные данные.",
+                show_alert=True,
+            )
+            return
+
+        user = await db.get_admin_user_details(
+            tg_id,
+        )
+
+        if user is None:
+            await callback.answer(
+                "Заявка не найдена.",
+                show_alert=True,
+            )
+            return
+
+        await callback.answer()
+
+        if user["payment_id"] is None:
+            payment_text = "Последний платёж: отсутствует"
+        else:
+            status = PAYMENT_STATUS_LABELS.get(
+                user["payment_status"],
+                "Неизвестный статус",
+            )
+
+            payment_text = (
+                f"Номер платежа: {user['payment_id']}\n"
+                f"Сумма: {format_rub(user['payment_amount'])}\n"
+                f"Статус: {status}\n"
+                f"Создан: {user['payment_created_at']} (UTC)"
+            )
+
+        text = (
+            "👤 ИНФОРМАЦИЯ О ЗАЯВКЕ\n\n"
+            f"Фамилия: {user['last_name']}\n"
+            f"Имя: {user['first_name']}\n"
+            f"E-mail: {user['email']}\n"
+            f"Telegram ID: {user['tg_id']}\n"
+            f"Источник: {user['source']}\n\n"
+            "СОГЛАСИЕ НА ОБРАБОТКУ ДАННЫХ\n"
+            f"Версия: {user['consent_version']}\n"
+            f"Дата: {user['consent_at']} (UTC)\n\n"
+            "ПЛАТЕЖИ\n"
+            f"Всего платежей: {user['payments_total']}\n"
+            "Сумма платежей со статусом «оплачено»: "
+            f"{format_rub(user['paid_amount'])}\n\n"
+            f"{payment_text}"
+        )
+
+        try:
+            await callback.message.edit_text(
+                text,
+                reply_markup=admin_user_back_keyboard(page),
+            )
+        except TelegramBadRequest:
+            await callback.message.answer(
+                text,
+                reply_markup=admin_user_back_keyboard(page),
+            )
     @router.message(Command("cancel"))
     async def admin_cancel(
         message: Message,

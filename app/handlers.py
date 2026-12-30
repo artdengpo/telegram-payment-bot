@@ -1,3 +1,4 @@
+
 """Пользовательские обработчики Telegram-бота."""
 
 import logging
@@ -10,12 +11,18 @@ from collections.abc import Awaitable, Callable
 from typing import Any
 
 from aiogram import BaseMiddleware, F, Router
-from aiogram.enums import ChatType
+from aiogram.enums import ChatType, ParseMode
 from aiogram.exceptions import TelegramBadRequest
 from aiogram.filters import Command, CommandObject, CommandStart
 from aiogram.fsm.context import FSMContext
-from aiogram.types import CallbackQuery, Message, TelegramObject
+from aiogram.types import (
+    CallbackQuery,
+    FSInputFile,
+    Message,
+    TelegramObject,
+)
 
+from pathlib import Path
 from app.config import Settings
 from app.database import Database
 from app.keyboards import (
@@ -42,6 +49,11 @@ logger = logging.getLogger(__name__)
 NAME_MAX_LENGTH = 50
 EMAIL_MAX_LENGTH = 254
 THROTTLE_INTERVAL = 0.5
+WELCOME_PHOTO_PATH = (
+    Path(__file__).resolve().parent.parent
+    / "assets"
+    / "welcome.jpg"
+)
 
 NOT_COMMAND = ~F.text.startswith("/")
 
@@ -215,14 +227,15 @@ def create_user_router() -> Router:
         db: Database,
         settings: Settings,
     ) -> None:
-        """Начинает регистрацию с отдельного экрана согласия."""
+        """Приветствие с фотографией и отдельное сообщение согласия."""
 
         if message.from_user is None:
             return
 
         current_state = await state.get_state()
 
-        # Не начинаем вторую анкету, если первая ещё заполняется.
+        # Не начинаем вторую анкету,
+        # если первая ещё заполняется.
         if current_state in REGISTRATION_STATES:
             await message.answer(
                 "Вы уже начали оформление заявки.\n\n"
@@ -231,7 +244,8 @@ def create_user_router() -> Router:
             )
             return
 
-        # Не создаём повторную заявку зарегистрированному пользователю.
+        # Не создаём повторную заявку
+        # зарегистрированному пользователю.
         if await db.has_user(message.from_user.id):
             await state.clear()
 
@@ -250,8 +264,7 @@ def create_user_router() -> Router:
             else "direct"
         )
 
-        # До согласия здесь хранится только источник запуска.
-        # Фамилия, имя и e-mail ещё не запрашиваются.
+        # До согласия храним только источник запуска.
         await state.update_data(
             source=source,
         )
@@ -260,6 +273,31 @@ def create_user_router() -> Router:
             Registration.consent,
         )
 
+        # Сначала отправляем приветствие с фотографией.
+        if WELCOME_PHOTO_PATH.is_file():
+            await message.answer_photo(
+                photo=FSInputFile(WELCOME_PHOTO_PATH),
+                caption=(
+                    "Добро пожаловать!\n\n"
+                    "Рады видеть вас. Для продолжения "
+                    "ознакомьтесь с информацией "
+                    "в следующем сообщении."
+                ),
+            )
+        else:
+            logger.warning(
+                "Приветственная фотография не найдена: %s",
+                WELCOME_PHOTO_PATH,
+            )
+
+            await message.answer(
+                "Добро пожаловать!\n\n"
+                "Рады видеть вас. Для продолжения "
+                "ознакомьтесь с информацией "
+                "в следующем сообщении."
+            )
+
+        # Затем отдельным сообщением отправляем согласие.
         await message.answer(
             "СОГЛАСИЕ НА ОБРАБОТКУ ПЕРСОНАЛЬНЫХ ДАННЫХ\n\n"
             f"Оператор: {settings.operator_name}\n\n"
@@ -270,7 +308,7 @@ def create_user_router() -> Router:
             "• Telegram ID;\n"
             "• сведения об оформленной заявке и платеже.\n\n"
             "Цель обработки: оформление и сопровождение заявки, "
-            "связь с заявителем и ручная проверка поступления оплаты.\n\n"
+            "связь с заявителем и проверка поступления оплаты.\n\n"
             "Действия с данными: сбор, запись, систематизация, "
             "хранение, уточнение, использование и удаление.\n\n"
             "Срок хранения и порядок отзыва согласия указаны "
@@ -637,7 +675,10 @@ def create_user_router() -> Router:
         else:
             text = await help_text(db)
 
-        await callback.message.answer(text)
+        await callback.message.answer(
+            text,
+            parse_mode=ParseMode.HTML,
+        )
 
     @router.callback_query(
         F.data.in_(

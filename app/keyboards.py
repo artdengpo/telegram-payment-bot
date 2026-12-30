@@ -9,7 +9,6 @@ from aiogram.types import (
 )
 
 
-# Единые ключи настроек и названия банковских кнопок.
 LINK_TITLES: Final[dict[str, str]] = {
     "link_sbp": "СБП",
     "link_tbank": "Т-Банк",
@@ -18,7 +17,6 @@ LINK_TITLES: Final[dict[str, str]] = {
 }
 
 
-# Callback-команды пользовательского интерфейса.
 CALLBACK_CONSENT_YES: Final[str] = "consent:yes"
 CALLBACK_CONSENT_NO: Final[str] = "consent:no"
 
@@ -50,21 +48,19 @@ def consent_keyboard(
         inline_keyboard=[
             [
                 InlineKeyboardButton(
-                    text="Политика обработки ПДн",
+                    text="📄 Политика обработки данных",
                     url=policy_url,
                 )
             ],
             [
                 _callback_button(
-                    text="✅ Даю согласие",
+                    text="✅ Согласен",
                     callback_data=CALLBACK_CONSENT_YES,
-                )
-            ],
-            [
+                ),
                 _callback_button(
-                    text="❌ Не даю согласие",
+                    text="❌ Не согласен",
                     callback_data=CALLBACK_CONSENT_NO,
-                )
+                ),
             ],
         ]
     )
@@ -73,43 +69,39 @@ def consent_keyboard(
 def payment_keyboard(
     links: Mapping[str, str],
 ) -> InlineKeyboardMarkup:
-    """
-    Создаёт клавиатуру оплаты.
-
-    Банковские кнопки появляются только при наличии ссылок.
-    Ключи ссылок соответствуют настройкам SQLite.
-    """
+    """Создаёт компактную клавиатуру способов оплаты."""
 
     rows: list[list[InlineKeyboardButton]] = []
+    bank_buttons: list[InlineKeyboardButton] = []
 
     for key, title in LINK_TITLES.items():
         url = (links.get(key) or "").strip()
 
         if url:
-            rows.append(
-                [
-                    InlineKeyboardButton(
-                        text=title,
-                        url=url,
-                    )
-                ]
+            bank_buttons.append(
+                InlineKeyboardButton(
+                    text=title,
+                    url=url,
+                )
             )
 
+    # Банковские кнопки располагаются по две в строке.
+    for index in range(0, len(bank_buttons), 2):
+        rows.append(
+            bank_buttons[index:index + 2]
+        )
+
+    # Дополнительные действия.
     rows.append(
         [
             _callback_button(
-                text="Реквизиты для перевода",
+                text="Реквизиты",
                 callback_data=CALLBACK_PAYMENT_DETAILS,
-            )
-        ]
-    )
-
-    rows.append(
-        [
+            ),
             _callback_button(
-                text="Нужна помощь",
+                text="Поддержка",
                 callback_data=CALLBACK_PAYMENT_HELP,
-            )
+            ),
         ]
     )
 

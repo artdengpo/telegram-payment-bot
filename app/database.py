@@ -621,3 +621,147 @@ class Database:
             tuple(row)
             for row in rows
         ]
+    async def get_admin_stats(self) -> dict[str, int]:
+        """Возвращает основные показатели для админ-панели."""
+
+        query = (
+            "SELECT "
+            "(SELECT COUNT(*) FROM users) AS users_total, "
+            "COUNT(*) AS payments_total, "
+            "COALESCE(SUM(CASE WHEN status = 'pending' "
+            "THEN 1 ELSE 0 END), 0) AS pending_count, "
+            "COALESCE(SUM(CASE WHEN status = 'paid' "
+            "THEN 1 ELSE 0 END), 0) AS paid_count, "
+            "COALESCE(SUM(CASE WHEN status = 'rejected' "
+            "THEN 1 ELSE 0 END), 0) AS rejected_count, "
+            "COALESCE(SUM(CASE WHEN status = 'pending' "
+            "THEN amount_rub ELSE 0 END), 0) AS pending_amount, "
+            "COALESCE(SUM(CASE WHEN status = 'paid' "
+            "THEN amount_rub ELSE 0 END), 0) AS paid_amount "
+            "FROM payments"
+        )
+
+        async with self._lock:
+            async with self.conn.execute(query) as cursor:
+                row = await cursor.fetchone()
+
+        if row is None:
+            return {
+                "users_total": 0,
+                "payments_total": 0,
+                "pending_count": 0,
+                "paid_count": 0,
+                "rejected_count": 0,
+                "pending_amount": 0,
+                "paid_amount": 0,
+            }
+
+        return {
+            key: int(row[key] or 0)
+            for key in (
+                "users_total",
+                "payments_total",
+                "pending_count",
+                "paid_count",
+                "rejected_count",
+                "pending_amount",
+                "paid_amount",
+            )
+        }
+    async def get_admin_users_page(
+        self,
+        page: int,
+        page_size: int = 5,
+    ) -> tuple[int, list[dict[str, Any]]]:
+        """Возвращает страницу пользователей для админ-панели."""
+
+        if isinstance(page, bool) or not isinstance(page, int) or page < 0:
+            raise ValueError("Некорректный номер страницы")
+
+        if (
+            isinstance(page_size, bool)
+            or not isinstance(page_size, int)
+            or not 1 <= page_size <= 50
+        ):
+            raise ValueError("Некорректный размер страницы")
+
+        offset = page * page_size
+
+        async with self._lock:
+            async with self.conn.execute(
+                "SELECT COUNT(*) AS total FROM users"
+            ) as cursor:
+                count_row = await cursor.fetchone()
+
+            query = (
+                "SELECT "
+                "u.tg_id, "
+                "u.last_name, "
+                "u.first_name, "
+                "p.id AS payment_id, "
+                "p.amount_rub AS payment_amount, "
+                "p.status AS payment_status "
+                "FROM users AS u "
+                "LEFT JOIN payments AS p ON p.id = ("
+                "SELECT p2.id FROM payments AS p2 "
+                "WHERE p2.tg_id = u.tg_id "
+                "ORDER BY p2.id DESC LIMIT 1"
+                ") "
+                "ORDER BY COALESCE(p.id, 0) DESC, u.tg_id DESC "
+                "LIMIT ? OFFSET ?"
+            )
+
+            async with self.conn.execute(
+                query,
+                (page_size, offset),
+            ) as cursor:
+                rows = await cursor.fetchall()
+
+        total = int(count_row["total"] or 0)
+
+        return total, [dict(row) for row in rows]
+
+    async def get_admin_user_details(
+        self,
+        tg_id: int,
+    ) -> dict[str, Any] | None:
+        """Возвращает подробную информацию о пользователе."""
+
+        if isinstance(tg_id, bool) or not isinstance(tg_id, int) or tg_id <= 0:
+            raise ValueError("Некорректный Telegram ID")
+
+        query = (
+            "SELECT "
+            "u.tg_id, "
+            "u.last_name, "
+            "u.first_name, "
+            "u.email, "
+            "u.source, "
+            "u.consent_version, "
+            "u.consent_at, "
+            "p.id AS payment_id, "
+            "p.amount_rub AS payment_amount, "
+            "p.status AS payment_status, "
+            "p.created_at AS payment_created_at, "
+            "(SELECT COUNT(*) FROM payments "
+            "WHERE tg_id = u.tg_id) AS payments_total, "
+            "(SELECT COALESCE(SUM(amount_rub), 0) "
+            "FROM payments WHERE tg_id = u.tg_id "
+            "AND status = 'paid') AS paid_amount "
+            "FROM users AS u "
+            "LEFT JOIN payments AS p ON p.id = ("
+            "SELECT p2.id FROM payments AS p2 "
+            "WHERE p2.tg_id = u.tg_id "
+            "ORDER BY p2.id DESC LIMIT 1"
+            ") "
+            "WHERE u.tg_id = ?"
+        )
+
+        async with self._lock:
+            async with self.conn.execute(
+                query,
+                (tg_id,),
+            ) as cursor:
+                row = await cursor.fetchone()
+
+        return dict(row) if row is not None else None
