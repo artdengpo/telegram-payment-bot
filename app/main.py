@@ -19,7 +19,10 @@ from app.handlers import (
     ThrottleMiddleware,
     create_user_router,
 )
+from app.menu import create_menu_router
 from app.receipt_admin import create_receipt_admin_router
+from app.ticket_checkin import create_ticket_checkin_router
+from app.ticket_delivery import create_ticket_delivery_router
 
 
 logger = logging.getLogger(__name__)
@@ -102,17 +105,32 @@ def create_dispatcher(
         on_error,
     )
 
-    # Старая административная панель.
+    # Административная панель.
     dispatcher.include_router(
         create_admin_router(),
     )
 
-    # Проверка чеков и подтверждение оплаты.
+    # Генерация и повторная выдача PDF/PNG.
+    dispatcher.include_router(
+        create_ticket_delivery_router(),
+    )
+
+    # Контроль входа и проверка QR-кодов.
+    dispatcher.include_router(
+        create_ticket_checkin_router(),
+    )
+
+    # Проверка чеков и подтверждение платежей.
     dispatcher.include_router(
         create_receipt_admin_router(),
     )
 
-    # Пользовательские команды и покупки.
+    # Главное меню пользователя.
+    dispatcher.include_router(
+        create_menu_router(),
+    )
+
+    # Остальные пользовательские сценарии.
     dispatcher.include_router(
         create_user_router(),
     )
@@ -151,7 +169,7 @@ async def run() -> None:
                 [
                     BotCommand(
                         command="start",
-                        description="Оформить заявку",
+                        description="Открыть главное меню",
                     ),
                     BotCommand(
                         command="pay",
@@ -172,7 +190,6 @@ async def run() -> None:
                 ]
             )
 
-            # Для работы используем long polling.
             await bot.delete_webhook(
                 drop_pending_updates=False,
             )

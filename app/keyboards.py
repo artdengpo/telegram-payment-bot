@@ -25,6 +25,11 @@ CALLBACK_CONSENT_YES = "consent:yes"
 CALLBACK_CONSENT_NO = "consent:no"
 CALLBACK_REGISTRATION_PATRONYMIC_SKIP = "registration:patronymic:skip"
 
+# Главное меню
+CALLBACK_USER_MENU = "menu:home"
+CALLBACK_MY_TICKETS = "menu:tickets"
+CALLBACK_USER_HELP = "menu:help"
+
 # Покупки
 CALLBACK_BUY_ONE = "order:buy:one"
 CALLBACK_BUY_MULTIPLE = "order:buy:many"
@@ -125,6 +130,8 @@ def remove_reply_keyboard() -> ReplyKeyboardRemove:
 
 
 def user_menu_keyboard() -> InlineKeyboardMarkup:
+    """Главное меню зарегистрированного пользователя."""
+
     return InlineKeyboardMarkup(
         inline_keyboard=[
             [
@@ -143,6 +150,16 @@ def user_menu_keyboard() -> InlineKeyboardMarkup:
                 _callback_button(
                     "📋 Мои заказы",
                     CALLBACK_MY_ORDERS,
+                ),
+                _callback_button(
+                    "🎟 Мои билеты",
+                    CALLBACK_MY_TICKETS,
+                ),
+            ],
+            [
+                _callback_button(
+                    "💬 Помощь и поддержка",
+                    CALLBACK_USER_HELP,
                 )
             ],
         ]
@@ -241,6 +258,8 @@ def order_confirm_keyboard() -> InlineKeyboardMarkup:
 def user_orders_keyboard(
     orders: list[dict],
 ) -> InlineKeyboardMarkup:
+    """Клавиатура списка заказов."""
+
     rows = []
 
     for order in orders:
@@ -260,8 +279,15 @@ def user_orders_keyboard(
 
     rows.append([
         _callback_button(
-            "Купить ещё билет",
+            "🎟 Купить ещё билет",
             CALLBACK_BUY_ONE,
+        )
+    ])
+
+    rows.append([
+        _callback_button(
+            "🏠 Главное меню",
+            CALLBACK_USER_MENU,
         )
     ])
 
@@ -338,6 +364,13 @@ def payment_keyboard(
             "Поддержка",
             CALLBACK_PAYMENT_HELP,
         ),
+    ])
+
+    rows.append([
+        _callback_button(
+            "🏠 Главное меню",
+            CALLBACK_USER_MENU,
+        )
     ])
 
     return InlineKeyboardMarkup(
