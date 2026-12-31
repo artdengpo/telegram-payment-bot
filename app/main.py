@@ -24,10 +24,7 @@ from app.menu import create_menu_router
 from app.receipt_admin import create_receipt_admin_router
 from app.ticket_checkin import create_ticket_checkin_router
 from app.ticket_delivery import create_ticket_delivery_router
-from app.web_scanner import (
-    create_scanner_router,
-    start_scanner_server,
-)
+from app.web_scanner import start_scanner_server
 
 
 logger = logging.getLogger(__name__)
@@ -109,7 +106,6 @@ def create_dispatcher(
     dispatcher.include_router(create_admin_router())
     dispatcher.include_router(create_ticket_delivery_router())
     dispatcher.include_router(create_ticket_checkin_router())
-    dispatcher.include_router(create_scanner_router())
     dispatcher.include_router(create_receipt_admin_router())
     dispatcher.include_router(create_menu_router())
     dispatcher.include_router(create_user_router())
