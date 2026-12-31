@@ -5,6 +5,7 @@ from __future__ import annotations
 import html
 import io
 import logging
+import os
 import re
 
 from datetime import datetime, timezone
@@ -21,6 +22,7 @@ from aiogram.types import (
     InlineKeyboardButton,
     InlineKeyboardMarkup,
     Message,
+    WebAppInfo,
 )
 
 from app.config import Settings
@@ -75,25 +77,37 @@ class TicketCheckinCallbackFilter(BaseFilter):
         )
 
 
-def checkin_keyboard() -> InlineKeyboardMarkup:
+def checkin_keyboard(
+    scanner_url: str = "",
+) -> InlineKeyboardMarkup:
     """Клавиатура выбора способа проверки билета."""
 
-    return InlineKeyboardMarkup(
-        inline_keyboard=[
-            [
-                InlineKeyboardButton(
-                    text="📷 Проверить QR по фото",
-                    callback_data="checkin:photo",
-                )
-            ],
-            [
-                InlineKeyboardButton(
-                    text="⌨️ Ввести код вручную",
-                    callback_data="checkin:manual",
-                )
-            ],
-        ]
-    )
+    rows = []
+
+    if scanner_url.startswith("https://"):
+        rows.append([
+            InlineKeyboardButton(
+                text="📷 Сканировать камерой",
+                web_app=WebAppInfo(url=scanner_url),
+            )
+        ])
+
+    rows.extend([
+        [
+            InlineKeyboardButton(
+                text="🖼 Проверить QR по фото",
+                callback_data="checkin:photo",
+            )
+        ],
+        [
+            InlineKeyboardButton(
+                text="⌨️ Ввести код вручную",
+                callback_data="checkin:manual",
+            )
+        ],
+    ])
+
+    return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
 async def _ensure_checkin_columns(
@@ -465,14 +479,30 @@ def create_ticket_checkin_router() -> Router:
     ) -> None:
         await state.clear()
 
+        scanner_url = os.getenv(
+            "SCANNER_PUBLIC_URL",
+            "",
+        ).strip()
+
+        if scanner_url.startswith("https://"):
+            camera_description = (
+                "📷 <b>Камерой</b> — откройте сканер и "
+                "наведите камеру телефона на QR-код.\n\n"
+            )
+        else:
+            camera_description = (
+                "📷 <b>Камера</b> — пока не настроена. "
+                "Добавьте HTTPS-ссылку в SCANNER_PUBLIC_URL файла .env.\n\n"
+            )
+
         await message.answer(
             "🎟 <b>Проверка билетов</b>\n\n"
-            "Выберите способ проверки:\n\n"
-            "📷 <b>По фото QR</b> — отправьте фотографию "
-            "QR-кода билета.\n\n"
+            "Выберите удобный способ:\n\n"
+            f"{camera_description}"
+            "🖼 <b>По фото</b> — отправьте фотографию QR-кода.\n\n"
             "⌨️ <b>Вручную</b> — введите код билета.",
             parse_mode=ParseMode.HTML,
-            reply_markup=checkin_keyboard(),
+            reply_markup=checkin_keyboard(scanner_url),
         )
 
     @router.callback_query(
