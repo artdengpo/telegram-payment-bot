@@ -1,10 +1,334 @@
+
 <!DOCTYPE html>
-<html lang="en">
+<html lang="ru">
 <head>
-  <meta charset="UTF-8">
-  <title>Title</title>
+    <meta charset="UTF-8">
+    <meta name="viewport"
+          content="width=device-width, initial-scale=1.0">
+
+    <title>Сканер билетов</title>
+
+    <script src="https://telegram.org/js/telegram-web-app.js"></script>
+    <script src="https://unpkg.com/html5-qrcode"></script>
+
+    <style>
+        * {
+            box-sizing: border-box;
+        }
+
+        body {
+            margin: 0;
+            padding: 20px;
+            background: #101318;
+            color: #ffffff;
+            font-family: Arial, sans-serif;
+        }
+
+        .container {
+            max-width: 480px;
+            margin: 0 auto;
+        }
+
+        h1 {
+            font-size: 25px;
+            margin-bottom: 8px;
+        }
+
+        .subtitle {
+            color: #aab0bb;
+            font-size: 14px;
+            line-height: 1.5;
+            margin-bottom: 22px;
+        }
+
+        #reader {
+            width: 100%;
+            overflow: hidden;
+            border-radius: 16px;
+            background: #202630;
+        }
+
+        .status {
+            margin-top: 18px;
+            padding: 16px;
+            border-radius: 12px;
+            background: #202630;
+            line-height: 1.5;
+            text-align: center;
+        }
+
+        .status.success {
+            background: #123b2b;
+            color: #83f0b3;
+        }
+
+        .status.error {
+            background: #481e24;
+            color: #ff9ba5;
+        }
+
+        .status.waiting {
+            color: #d3d8e0;
+        }
+
+        button {
+            width: 100%;
+            border: none;
+            border-radius: 12px;
+            padding: 15px;
+            margin-top: 12px;
+            background: #2879e8;
+            color: white;
+            font-size: 16px;
+            font-weight: bold;
+            cursor: pointer;
+        }
+
+        button.secondary {
+            background: #303946;
+        }
+
+        button:disabled {
+            opacity: 0.5;
+        }
+
+        .manual {
+            margin-top: 25px;
+            padding-top: 20px;
+            border-top: 1px solid #303946;
+        }
+
+        input {
+            width: 100%;
+            padding: 15px;
+            border: 1px solid #424c5b;
+            border-radius: 12px;
+            background: #202630;
+            color: white;
+            font-size: 16px;
+            margin-top: 10px;
+            outline: none;
+        }
+
+        .small {
+            margin-top: 18px;
+            color: #858e9b;
+            font-size: 12px;
+            text-align: center;
+        }
+    </style>
 </head>
+
 <body>
+<div class="container">
+
+    <h1>🎟 Проверка билетов</h1>
+
+    <div class="subtitle">
+        Наведите камеру на QR-код электронного билета.
+        Проверка произойдёт автоматически.
+    </div>
+
+    <div id="reader"></div>
+
+    <div id="status" class="status waiting">
+        Камера ещё не запущена.
+    </div>
+
+    <button id="startButton" onclick="startScanner()">
+        📷 Включить камеру
+    </button>
+
+    <button id="stopButton"
+            class="secondary"
+            onclick="stopScanner()"
+            disabled>
+        Остановить камеру
+    </button>
+
+    <div class="manual">
+        <h3>⌨️ Ручной ввод</h3>
+
+        <div class="subtitle">
+            Если камера не смогла распознать QR-код,
+            введите номер билета вручную.
+        </div>
+
+        <input
+            id="manualCode"
+            type="text"
+            placeholder="TKT-XXXXXXXXXX"
+            maxlength="14"
+            autocomplete="off"
+        >
+
+        <button onclick="checkManualCode()">
+            Проверить билет
+        </button>
+    </div>
+
+    <div class="small">
+        Система проверки электронных билетов
+    </div>
+
+</div>
+
+<script>
+    const telegram = window.Telegram.WebApp;
+
+    telegram.ready();
+    telegram.expand();
+
+    let scanner = null;
+    let checking = false;
+
+    const statusBox = document.getElementById("status");
+    const startButton = document.getElementById("startButton");
+    const stopButton = document.getElementById("stopButton");
+
+    function showStatus(message, type = "waiting") {
+        statusBox.textContent = message;
+        statusBox.className = "status " + type;
+    }
+
+    async function startScanner() {
+        if (scanner) {
+            return;
+        }
+
+        try {
+            scanner = new Html5Qrcode("reader");
+
+            showStatus("Запрашиваем доступ к камере...");
+
+            await scanner.start(
+                { facingMode: "environment" },
+                {
+                    fps: 10,
+                    qrbox: {
+                        width: 250,
+                        height: 250
+                    }
+                },
+                async (decodedText) => {
+                    if (checking) {
+                        return;
+                    }
+
+                    checking = true;
+
+                    await stopScanner();
+
+                    await checkTicket(decodedText);
+                },
+                () => {}
+            );
+
+            startButton.disabled = true;
+            stopButton.disabled = false;
+
+            showStatus("Камера работает. Наведите её на QR-код.");
+
+        } catch (error) {
+            scanner = null;
+
+            showStatus(
+                "Не удалось открыть камеру. Проверьте разрешение на использование камеры.",
+                "error"
+            );
+        }
+    }
+
+    async function stopScanner() {
+        if (!scanner) {
+            return;
+        }
+
+        try {
+            if (scanner.isScanning) {
+                await scanner.stop();
+            }
+
+            await scanner.clear();
+
+        } catch (error) {
+            console.error("Ошибка остановки камеры");
+        }
+
+        scanner = null;
+
+        startButton.disabled = false;
+        stopButton.disabled = true;
+    }
+
+    async function checkManualCode() {
+        const code = document
+            .getElementById("manualCode")
+            .value
+            .trim()
+            .toUpperCase();
+
+        await stopScanner();
+        await checkTicket(code);
+    }
+
+    async function checkTicket(code) {
+        if (checking && !code) {
+            return;
+        }
+
+        checking = true;
+
+        showStatus("Проверяем билет...");
+
+        try {
+            const response = await fetch("/api/checkin", {
+                method: "POST",
+
+                headers: {
+                    "Content-Type": "application/json"
+                },
+
+                body: JSON.stringify({
+                    code: code,
+                    init_data: telegram.initData
+                })
+            });
+
+            const result = await response.json();
+
+            if (!response.ok) {
+                throw new Error(
+                    result.message || "Ошибка проверки"
+                );
+            }
+
+            if (result.status === "valid") {
+                showStatus(
+                    "✅ БИЛЕТ ДЕЙСТВИТЕЛЕН\n\n" +
+                    result.name +
+                    "\n\nПервый проход зарегистрирован.",
+                    "success"
+                );
+
+            } else {
+                showStatus(
+                    result.message || "⛔ Билет не прошёл проверку.",
+                    "error"
+                );
+            }
+
+        } catch (error) {
+            showStatus(
+                error.message || "Не удалось связаться с сервером.",
+                "error"
+            );
+
+        } finally {
+            checking = false;
+        }
+    }
+</script>
 
 </body>
 </html>
