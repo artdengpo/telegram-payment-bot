@@ -1,3 +1,4 @@
+
 """Точка входа Telegram-бота."""
 
 import asyncio
@@ -23,6 +24,10 @@ from app.menu import create_menu_router
 from app.receipt_admin import create_receipt_admin_router
 from app.ticket_checkin import create_ticket_checkin_router
 from app.ticket_delivery import create_ticket_delivery_router
+from app.web_scanner import (
+    create_scanner_router,
+    start_scanner_server,
+)
 
 
 logger = logging.getLogger(__name__)
@@ -46,10 +51,8 @@ def setup_logging() -> None:
     logging.getLogger("aiohttp").setLevel(logging.WARNING)
 
 
-async def on_error(
-    event: ErrorEvent,
-) -> bool:
-    """Обрабатывает ошибки Telegram-бота без записи секретных данных."""
+async def on_error(event: ErrorEvent) -> bool:
+    """Обрабатывает ошибки Telegram-бота."""
 
     logger.error(
         "Ошибка обработки обновления Telegram: %s",
@@ -101,45 +104,21 @@ def create_dispatcher(
         ThrottleMiddleware(),
     )
 
-    dispatcher.errors.register(
-        on_error,
-    )
+    dispatcher.errors.register(on_error)
 
-    # Административная панель.
-    dispatcher.include_router(
-        create_admin_router(),
-    )
-
-    # Генерация и повторная выдача PDF/PNG.
-    dispatcher.include_router(
-        create_ticket_delivery_router(),
-    )
-
-    # Контроль входа и проверка QR-кодов.
-    dispatcher.include_router(
-        create_ticket_checkin_router(),
-    )
-
-    # Проверка чеков и подтверждение платежей.
-    dispatcher.include_router(
-        create_receipt_admin_router(),
-    )
-
-    # Главное меню пользователя.
-    dispatcher.include_router(
-        create_menu_router(),
-    )
-
-    # Остальные пользовательские сценарии.
-    dispatcher.include_router(
-        create_user_router(),
-    )
+    dispatcher.include_router(create_admin_router())
+    dispatcher.include_router(create_ticket_delivery_router())
+    dispatcher.include_router(create_ticket_checkin_router())
+    dispatcher.include_router(create_scanner_router())
+    dispatcher.include_router(create_receipt_admin_router())
+    dispatcher.include_router(create_menu_router())
+    dispatcher.include_router(create_user_router())
 
     return dispatcher
 
 
 async def run() -> None:
-    """Инициализирует базу и запускает Telegram-бота."""
+    """Инициализирует базу и запускает бота и веб-сервер."""
 
     settings = load_settings()
 
@@ -148,8 +127,15 @@ async def run() -> None:
         qr_filename=settings.qr_filename,
     )
 
+    scanner_runner = None
+
     try:
         await db.connect()
+
+        scanner_runner, _ = await start_scanner_server(
+            settings,
+            db,
+        )
 
         session = AiohttpSession(
             proxy=settings.proxy_url or None,
@@ -180,6 +166,10 @@ async def run() -> None:
                         description="Мои билеты",
                     ),
                     BotCommand(
+                        command="checkin",
+                        description="Открыть сканер билетов",
+                    ),
+                    BotCommand(
                         command="delete",
                         description="Удалить мои данные",
                     ),
@@ -203,7 +193,11 @@ async def run() -> None:
             )
 
     finally:
+        if scanner_runner is not None:
+            await scanner_runner.cleanup()
+
         await db.close()
+
         logger.info("Соединение с базой данных закрыто")
 
 
