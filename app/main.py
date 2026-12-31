@@ -19,13 +19,14 @@ from app.handlers import (
     ThrottleMiddleware,
     create_user_router,
 )
+from app.receipt_admin import create_receipt_admin_router
 
 
 logger = logging.getLogger(__name__)
 
 
 def setup_logging() -> None:
-    """Настраивает безопасное логирование приложения."""
+    """Настраивает безопасное логирование."""
 
     logging.basicConfig(
         level=logging.INFO,
@@ -38,7 +39,6 @@ def setup_logging() -> None:
         force=True,
     )
 
-    # Не включаем подробные диагностические сообщения библиотек.
     logging.getLogger("aiogram").setLevel(logging.WARNING)
     logging.getLogger("aiohttp").setLevel(logging.WARNING)
 
@@ -46,16 +46,7 @@ def setup_logging() -> None:
 async def on_error(
     event: ErrorEvent,
 ) -> bool:
-    """
-    Глобальный обработчик исключений Telegram-бота.
-
-    Не записывает в журналы:
-    - тексты пользовательских сообщений;
-    - ФИО;
-    - e-mail;
-    - токены;
-    - содержимое исключений, которое может содержать секреты.
-    """
+    """Обрабатывает ошибки Telegram-бота без записи секретных данных."""
 
     logger.error(
         "Ошибка обработки обновления Telegram: %s",
@@ -78,7 +69,7 @@ async def on_error(
 
     except Exception as error:
         logger.warning(
-            "Не удалось сообщить об ошибке пользователю: %s",
+            "Не удалось сообщить об ошибке: %s",
             type(error).__name__,
         )
 
@@ -89,38 +80,39 @@ def create_dispatcher(
     settings: Settings,
     db: Database,
 ) -> Dispatcher:
-    """Создаёт и настраивает диспетчер Telegram-бота."""
+    """Создаёт диспетчер и подключает маршрутизаторы."""
 
     dispatcher = Dispatcher(
         storage=MemoryStorage(),
         events_isolation=SimpleEventIsolation(),
     )
 
-    # Передача зависимостей обработчикам через workflow data.
     dispatcher["settings"] = settings
     dispatcher["db"] = db
 
-    # Защита от слишком частых сообщений.
     dispatcher.message.outer_middleware(
         ThrottleMiddleware(),
     )
 
-    # Защита от слишком частых callback-запросов.
     dispatcher.callback_query.outer_middleware(
         ThrottleMiddleware(),
     )
 
-    # Глобальный обработчик ошибок.
     dispatcher.errors.register(
         on_error,
     )
 
-    # Регистрация административного маршрутизатора.
+    # Старая административная панель.
     dispatcher.include_router(
         create_admin_router(),
     )
 
-    # Регистрация пользовательского маршрутизатора.
+    # Проверка чеков и подтверждение оплаты.
+    dispatcher.include_router(
+        create_receipt_admin_router(),
+    )
+
+    # Пользовательские команды и покупки.
     dispatcher.include_router(
         create_user_router(),
     )
@@ -129,7 +121,7 @@ def create_dispatcher(
 
 
 async def run() -> None:
-    """Инициализирует приложение и запускает polling."""
+    """Инициализирует базу и запускает Telegram-бота."""
 
     settings = load_settings()
 
@@ -155,7 +147,6 @@ async def run() -> None:
                 db,
             )
 
-            # Команды пользовательского интерфейса.
             await bot.set_my_commands(
                 [
                     BotCommand(
@@ -164,7 +155,11 @@ async def run() -> None:
                     ),
                     BotCommand(
                         command="pay",
-                        description="Открыть экран оплаты",
+                        description="Мои заказы и оплата",
+                    ),
+                    BotCommand(
+                        command="tickets",
+                        description="Мои билеты",
                     ),
                     BotCommand(
                         command="delete",
@@ -177,15 +172,12 @@ async def run() -> None:
                 ]
             )
 
-            # Используем long polling.
-            # Если ранее был установлен webhook, удаляем его.
+            # Для работы используем long polling.
             await bot.delete_webhook(
                 drop_pending_updates=False,
             )
 
-            logger.info(
-                "Telegram-бот запускается"
-            )
+            logger.info("Telegram-бот запускается")
 
             await dispatcher.start_polling(
                 bot,
@@ -195,39 +187,28 @@ async def run() -> None:
 
     finally:
         await db.close()
-
-        logger.info(
-            "Соединение с базой данных закрыто"
-        )
+        logger.info("Соединение с базой данных закрыто")
 
 
 def main() -> None:
-    """Главная функция приложения."""
+    """Главная функция."""
 
-    # Новые файлы на Linux создаются с закрытыми правами.
     if os.name == "posix":
         os.umask(0o077)
 
     setup_logging()
 
     try:
-        asyncio.run(
-            run()
-        )
+        asyncio.run(run())
 
     except KeyboardInterrupt:
-        logger.info(
-            "Бот остановлен пользователем"
-        )
+        logger.info("Бот остановлен пользователем")
 
     except Exception as error:
-        # Не выводим текст исключения, поскольку он может
-        # содержать конфиденциальную информацию.
         logger.critical(
-            "Не удалось запустить или продолжить работу бота: %s",
+            "Не удалось запустить бота: %s",
             type(error).__name__,
         )
-
         raise SystemExit(1) from None
 
 

@@ -1,6 +1,6 @@
-
 """Пользовательские обработчики Telegram-бота."""
 
+import html
 import logging
 import re
 import time
@@ -8,9 +8,10 @@ import unicodedata
 
 from datetime import datetime, timezone
 from collections.abc import Awaitable, Callable
+from pathlib import Path
 from typing import Any
 
-from aiogram import BaseMiddleware, F, Router
+from aiogram import BaseMiddleware, Bot, F, Router
 from aiogram.enums import ChatType, ParseMode
 from aiogram.exceptions import TelegramBadRequest
 from aiogram.filters import Command, CommandObject, CommandStart
@@ -22,25 +23,50 @@ from aiogram.types import (
     TelegramObject,
 )
 
-from pathlib import Path
 from app.config import Settings
 from app.database import Database
 from app.keyboards import (
     CALLBACK_CONSENT_NO,
     CALLBACK_CONSENT_YES,
+    CALLBACK_REGISTRATION_PATRONYMIC_SKIP,
     CALLBACK_DELETE_NO,
     CALLBACK_DELETE_YES,
     CALLBACK_PAYMENT_DETAILS,
     CALLBACK_PAYMENT_HELP,
+    CALLBACK_PAYMENT_QR_HELP,
+    CALLBACK_PAYMENT_SBP_HELP,
+    CALLBACK_BUY_ONE,
+    CALLBACK_BUY_MULTIPLE,
+    CALLBACK_MY_ORDERS,
+    CALLBACK_ORDER_OPEN_PREFIX,
+    CALLBACK_PARTICIPANT_ME,
+    CALLBACK_PARTICIPANT_OTHER,
+    CALLBACK_PATRONYMIC_SKIP,
+    CALLBACK_ORDER_CONFIRM,
+    CALLBACK_ORDER_CANCEL,
+    CALLBACK_RECEIPT_START_PREFIX,
+    CALLBACK_RECEIPT_STATUS,
     consent_keyboard,
     delete_keyboard,
+    user_menu_keyboard,
+    user_orders_keyboard,
+    ticket_count_keyboard,
+    participant_type_keyboard,
+    registration_patronymic_keyboard,
+    skip_patronymic_keyboard,
+    phone_request_keyboard,
+    remove_reply_keyboard,
+    order_confirm_keyboard,
+    admin_payment_review_keyboard,
 )
 from app.payments import (
     details_text,
     help_text,
-    show_payment_screen,
+    qr_instructions_text,
+    sbp_instructions_text,
+    show_order_payment_screen,
 )
-from app.states import Registration
+from app.states import Registration, OrderFlow
 
 
 logger = logging.getLogger(__name__)
@@ -49,6 +75,9 @@ logger = logging.getLogger(__name__)
 NAME_MAX_LENGTH = 50
 EMAIL_MAX_LENGTH = 254
 THROTTLE_INTERVAL = 0.5
+MAX_TICKETS_PER_ORDER = 10
+MAX_RECEIPT_SIZE = 10 * 1024 * 1024
+
 WELCOME_PHOTO_PATH = (
     Path(__file__).resolve().parent.parent
     / "assets"
@@ -84,9 +113,194 @@ REGISTRATION_STATES = {
     Registration.consent.state,
     Registration.last_name.state,
     Registration.first_name.state,
+    Registration.patronymic.state,
+    Registration.phone.state,
     Registration.email.state,
 }
 
+ORDER_STATES = {
+    OrderFlow.waiting_ticket_count.state,
+    OrderFlow.waiting_participant_type.state,
+    OrderFlow.waiting_last_name.state,
+    OrderFlow.waiting_first_name.state,
+    OrderFlow.waiting_patronymic.state,
+    OrderFlow.waiting_confirmation.state,
+    OrderFlow.waiting_receipt.state,
+}
+
+
+# ============================================================
+# ПРОВЕРКА ДАННЫХ
+# ============================================================
+
+def clean_name(raw: str) -> str | None:
+    """Проверяет имя, фамилию или отчество."""
+
+    if not isinstance(raw, str):
+        return None
+
+    value = unicodedata.normalize(
+        "NFC",
+        " ".join(raw.split()),
+    )
+
+    if not value or len(value) > NAME_MAX_LENGTH:
+        return None
+
+    if not NAME_RE.fullmatch(value):
+        return None
+
+    return value
+
+
+def clean_email(raw: str) -> str | None:
+    """Проверяет e-mail."""
+
+    if not isinstance(raw, str):
+        return None
+
+    value = raw.strip()
+
+    if not value or len(value) > EMAIL_MAX_LENGTH:
+        return None
+
+    if not EMAIL_RE.fullmatch(value):
+        return None
+
+    local_part, domain = value.rsplit("@", 1)
+
+    if len(local_part) > 64:
+        return None
+
+    if (
+        local_part.startswith(".")
+        or local_part.endswith(".")
+        or ".." in local_part
+        or ".." in domain
+    ):
+        return None
+
+    if any(character.isspace() for character in value):
+        return None
+
+    return value
+
+
+def clean_phone(raw: str) -> str | None:
+    """Проверяет и нормализует номер телефона."""
+
+    if not isinstance(raw, str):
+        return None
+
+    digits = re.sub(r"\D", "", raw)
+
+    if len(digits) == 10:
+        digits = "7" + digits
+    elif len(digits) == 11 and digits.startswith("8"):
+        digits = "7" + digits[1:]
+
+    if not 10 <= len(digits) <= 15:
+        return None
+
+    return "+" + digits
+
+
+async def remove_inline_keyboard(
+    message: Message,
+) -> None:
+    """Убирает inline-кнопки."""
+
+    try:
+        await message.edit_reply_markup(
+            reply_markup=None,
+        )
+    except TelegramBadRequest:
+        pass
+
+
+def participant_full_name(
+    participant: dict[str, Any],
+) -> str:
+    """Формирует ФИО участника."""
+
+    return " ".join(
+        item
+        for item in (
+            participant.get("last_name"),
+            participant.get("first_name"),
+            participant.get("patronymic"),
+        )
+        if item
+    )
+
+
+def order_preview(
+    participants: list[dict[str, Any]],
+    price_rub: int,
+) -> str:
+    """Формирует итоговый список заказа."""
+
+    lines = [
+        "<b>Проверьте заказ</b>",
+        "",
+    ]
+
+    for index, participant in enumerate(
+        participants,
+        start=1,
+    ):
+        lines.append(
+            f"{index}. {html.escape(participant_full_name(participant))}"
+        )
+
+    total = len(participants) * price_rub
+
+    lines.extend([
+        "",
+        f"Количество билетов: <b>{len(participants)}</b>",
+        f"Цена одного билета: <b>{price_rub} ₽</b>",
+        f"Итого: <b>{total} ₽</b>",
+        "",
+        "Если всё правильно, нажмите кнопку подтверждения.",
+    ])
+
+    return "\n".join(lines)
+
+
+def receipt_caption(
+    payment: dict[str, Any],
+) -> str:
+    """Формирует информацию для администратора."""
+
+    buyer = " ".join(
+        item
+        for item in (
+            payment.get("buyer_last_name"),
+            payment.get("buyer_first_name"),
+        )
+        if item
+    )
+
+    participant = participant_full_name(payment)
+
+    return (
+        "<b>Новый чек на проверку</b>\n\n"
+        f"Платёж: №{payment['payment_id']}\n"
+        f"Заказ: №{payment['order_id']}\n"
+        f"Сумма: {payment['amount_rub']} ₽\n\n"
+        f"Покупатель: {html.escape(buyer)}\n"
+        f"Телефон: {html.escape(payment.get('buyer_phone') or 'не указан')}\n"
+        f"E-mail: {html.escape(payment.get('buyer_email') or 'не указан')}\n\n"
+        f"Участник: {html.escape(participant or 'не указан')}\n"
+        f"Билет: №{payment.get('position')}\n\n"
+        "Перед подтверждением проверьте реальное поступление "
+        "денег в Точка Банке."
+    )
+
+
+# ============================================================
+# ОГРАНИЧЕНИЕ ЧАСТОТЫ
+# ============================================================
 
 class ThrottleMiddleware(BaseMiddleware):
     """Ограничивает частоту обработки событий пользователя."""
@@ -137,78 +351,11 @@ class ThrottleMiddleware(BaseMiddleware):
         return await handler(event, data)
 
 
-def clean_name(raw: str) -> str | None:
-    """Нормализует и проверяет имя или фамилию."""
-
-    if not isinstance(raw, str):
-        return None
-
-    value = unicodedata.normalize(
-        "NFC",
-        " ".join(raw.split()),
-    )
-
-    if not value:
-        return None
-
-    if len(value) > NAME_MAX_LENGTH:
-        return None
-
-    if not NAME_RE.fullmatch(value):
-        return None
-
-    return value
-
-
-def clean_email(raw: str) -> str | None:
-    """Проверяет длину и формат e-mail."""
-
-    if not isinstance(raw, str):
-        return None
-
-    value = raw.strip()
-
-    if not value or len(value) > EMAIL_MAX_LENGTH:
-        return None
-
-    if not EMAIL_RE.fullmatch(value):
-        return None
-
-    local_part, domain = value.rsplit("@", 1)
-
-    if len(local_part) > 64:
-        return None
-
-    if (
-        local_part.startswith(".")
-        or local_part.endswith(".")
-        or ".." in local_part
-        or ".." in domain
-    ):
-        return None
-
-    if any(character.isspace() for character in value):
-        return None
-
-    return value
-
-
-async def remove_inline_keyboard(
-    message: Message,
-) -> None:
-    """Удаляет inline-клавиатуру, если она ещё существует."""
-
-    try:
-        await message.edit_reply_markup(
-            reply_markup=None,
-        )
-    except TelegramBadRequest:
-        pass
-
+# ============================================================
+# ПОЛЬЗОВАТЕЛЬСКИЙ МАРШРУТИЗАТОР
+# ============================================================
 
 def create_user_router() -> Router:
-    """Создаёт маршрутизатор пользовательских обработчиков."""
-
     router = Router(name="user")
 
     router.message.filter(
@@ -219,6 +366,10 @@ def create_user_router() -> Router:
         F.message.chat.type == ChatType.PRIVATE
     )
 
+    # --------------------------------------------------------
+    # НАЧАЛО РЕГИСТРАЦИИ
+    # --------------------------------------------------------
+
     @router.message(CommandStart())
     async def start(
         message: Message,
@@ -227,32 +378,33 @@ def create_user_router() -> Router:
         db: Database,
         settings: Settings,
     ) -> None:
-        """Приветствие с фотографией и отдельное сообщение согласия."""
-
         if message.from_user is None:
             return
 
         current_state = await state.get_state()
 
-        # Не начинаем вторую анкету,
-        # если первая ещё заполняется.
         if current_state in REGISTRATION_STATES:
             await message.answer(
-                "Вы уже начали оформление заявки.\n\n"
+                "Вы уже начали регистрацию. "
                 "Продолжите с того места, где остановились. "
-                "Для отмены используйте /cancel."
+                "Для отмены отправьте /cancel."
             )
             return
 
-        # Не создаём повторную заявку
-        # зарегистрированному пользователю.
+        if current_state in ORDER_STATES:
+            await message.answer(
+                "Вы уже оформляете заказ. "
+                "Продолжите оформление или отправьте /cancel."
+            )
+            return
+
         if await db.has_user(message.from_user.id):
             await state.clear()
 
             await message.answer(
-                "Вы уже оформляли заявку.\n\n"
-                "Для повторного просмотра оплаты используйте /pay.\n"
-                "Для удаления данных используйте /delete."
+                "Ваши данные уже сохранены.\n"
+                "Что хотите сделать?",
+                reply_markup=user_menu_keyboard(),
             )
             return
 
@@ -264,7 +416,6 @@ def create_user_router() -> Router:
             else "direct"
         )
 
-        # До согласия храним только источник запуска.
         await state.update_data(
             source=source,
         )
@@ -273,113 +424,72 @@ def create_user_router() -> Router:
             Registration.consent,
         )
 
-        # Сначала отправляем приветствие с фотографией.
         if WELCOME_PHOTO_PATH.is_file():
             await message.answer_photo(
                 photo=FSInputFile(WELCOME_PHOTO_PATH),
-                caption=(
-                    "Добро пожаловать!\n\n"
-                    "Рады видеть вас. Для продолжения "
-                    "ознакомьтесь с информацией "
-                    "в следующем сообщении."
-                ),
+                caption="Добро пожаловать! Рады видеть вас 😊",
             )
         else:
-            logger.warning(
-                "Приветственная фотография не найдена: %s",
-                WELCOME_PHOTO_PATH,
-            )
-
             await message.answer(
-                "Добро пожаловать!\n\n"
-                "Рады видеть вас. Для продолжения "
-                "ознакомьтесь с информацией "
-                "в следующем сообщении."
+                "Добро пожаловать! Рады видеть вас 😊"
             )
 
-        # Затем отдельным сообщением отправляем согласие.
         await message.answer(
-            "СОГЛАСИЕ НА ОБРАБОТКУ ПЕРСОНАЛЬНЫХ ДАННЫХ\n\n"
-            f"Оператор: {settings.operator_name}\n\n"
-            "Какие данные будут обрабатываться:\n"
-            "• фамилия;\n"
-            "• имя;\n"
-            "• адрес электронной почты;\n"
-            "• Telegram ID;\n"
-            "• сведения об оформленной заявке и платеже.\n\n"
-            "Цель обработки: оформление и сопровождение заявки, "
-            "связь с заявителем и проверка поступления оплаты.\n\n"
-            "Действия с данными: сбор, запись, систематизация, "
-            "хранение, уточнение, использование и удаление.\n\n"
-            "Срок хранения и порядок отзыва согласия указаны "
-            "в политике обработки персональных данных.\n\n"
-            f"Версия согласия: {settings.consent_version}\n\n"
-            "Ознакомьтесь с политикой обработки персональных данных. "
-            "Для продолжения необходимо дать отдельное согласие.",
+            "Перед оформлением заявки нужно согласие "
+            "на обработку персональных данных.\n\n"
+            f"<b>Оператор:</b> {html.escape(settings.operator_name)}\n\n"
+            "<b>Данные:</b> фамилия, имя, отчество (если указано), "
+            "номер телефона, e-mail и Telegram ID.\n\n"
+            "<b>Цель:</b> оформление заявки, связь с вами, "
+            "организация участия и учёт оплаты.\n\n"
+            "Порядок обработки, сроки хранения и отзыв согласия "
+            "описаны в политике по кнопке ниже.\n\n"
+            f"Версия согласия: {html.escape(settings.consent_version)}\n\n"
+            "Нажмите «Согласен», чтобы продолжить.",
+            parse_mode=ParseMode.HTML,
             reply_markup=consent_keyboard(
                 settings.privacy_policy_url,
             ),
         )
+
+    # --------------------------------------------------------
+    # ОТМЕНА
+    # --------------------------------------------------------
 
     @router.message(Command("cancel"))
     async def cancel(
         message: Message,
         state: FSMContext,
     ) -> None:
-        """Отменяет пользовательское действие."""
-
         await state.clear()
 
         await message.answer(
             "Действие отменено.\n"
-            "Чтобы начать заново, отправьте /start."
+            "Чтобы начать заново, отправьте /start.",
+            reply_markup=remove_reply_keyboard(),
         )
 
-    @router.message(Command("pay"))
-    async def pay(
-        message: Message,
+    @router.callback_query(
+        F.data == CALLBACK_ORDER_CANCEL
+    )
+    async def order_cancel(
+        callback: CallbackQuery,
         state: FSMContext,
-        db: Database,
-        settings: Settings,
     ) -> None:
-        """Повторно показывает экран оплаты."""
-
         await state.clear()
+        await callback.answer("Оформление отменено.")
 
-        if message.from_user is None:
-            return
+        if isinstance(callback.message, Message):
+            await remove_inline_keyboard(callback.message)
 
-        if not await db.has_user(message.from_user.id):
-            await message.answer(
-                "Сначала необходимо оформить заявку через /start."
+            await callback.message.answer(
+                "Заказ не создан. "
+                "Чтобы попробовать снова, отправьте /start."
             )
-            return
 
-        await show_payment_screen(
-            message,
-            db,
-            settings,
-        )
-
-    @router.message(Command("delete"))
-    async def delete_request(
-        message: Message,
-        state: FSMContext,
-    ) -> None:
-        """Запрашивает подтверждение удаления данных."""
-
-        await state.clear()
-
-        await state.update_data(
-            delete_confirmation=True,
-        )
-
-        await message.answer(
-            "Вы действительно хотите отозвать согласие "
-            "и удалить свою анкету вместе со связанными "
-            "заявками из базы бота?",
-            reply_markup=delete_keyboard(),
-        )
+    # --------------------------------------------------------
+    # СОГЛАСИЕ
+    # --------------------------------------------------------
 
     @router.callback_query(
         Registration.consent,
@@ -388,10 +498,7 @@ def create_user_router() -> Router:
     async def consent_yes(
         callback: CallbackQuery,
         state: FSMContext,
-        settings: Settings,
     ) -> None:
-        """Принимает согласие и только после этого начинает сбор ФИО."""
-
         if not isinstance(callback.message, Message):
             await callback.answer(
                 "Сообщение недоступно.",
@@ -403,39 +510,27 @@ def create_user_router() -> Router:
 
         if data.get("source") not in {"site", "direct"}:
             await state.clear()
-
             await callback.answer(
-                "Сессия устарела. Начните заново через /start.",
+                "Сессия устарела. Начните заново.",
                 show_alert=True,
             )
             return
 
-        consent_at = datetime.now(
-            timezone.utc
-        ).isoformat(timespec="seconds")
-
         await state.update_data(
             consent_accepted=True,
-            consent_version=settings.consent_version,
-            consent_at=consent_at,
+            consent_at=datetime.now(
+                timezone.utc
+            ).isoformat(timespec="seconds"),
         )
 
         await state.set_state(
             Registration.last_name,
         )
 
-        await callback.answer(
-            "Согласие принято."
-        )
-
-        await remove_inline_keyboard(
-            callback.message,
-        )
+        await callback.answer("Согласие принято.")
+        await remove_inline_keyboard(callback.message)
 
         await callback.message.answer(
-            "Спасибо. Согласие принято.\n\n"
-            "Теперь можно заполнить заявку.\n"
-            "Ваши данные будут сохранены после заполнения анкеты.\n\n"
             "Введите вашу фамилию:"
         )
 
@@ -447,158 +542,250 @@ def create_user_router() -> Router:
         callback: CallbackQuery,
         state: FSMContext,
     ) -> None:
-        """Обрабатывает отказ от согласия."""
-
         await state.clear()
+        await callback.answer("Вы отказались от обработки данных.")
 
-        await callback.answer(
-            "Вы отказались от обработки данных."
-        )
+        if isinstance(callback.message, Message):
+            await remove_inline_keyboard(callback.message)
 
-        if not isinstance(callback.message, Message):
-            return
+            await callback.message.answer(
+                "Без согласия оформить заявку невозможно. "
+                "Ваши данные анкеты не были сохранены."
+            )
 
-        await remove_inline_keyboard(
-            callback.message,
-        )
-
-        await callback.message.answer(
-            "Без согласия оформить заявку невозможно.\n"
-            "Фамилия, имя и e-mail не запрашивались "
-            "и в базу бота не записаны.\n\n"
-            "При необходимости вы можете начать заново "
-            "командой /start."
-        )
+    # --------------------------------------------------------
+    # ФАМИЛИЯ ПОКУПАТЕЛЯ
+    # --------------------------------------------------------
 
     @router.message(
         Registration.last_name,
         F.text,
         NOT_COMMAND,
     )
-    async def last_name(
+    async def registration_last_name(
         message: Message,
         state: FSMContext,
     ) -> None:
-        """Получает фамилию после принятия согласия."""
-
-        value = clean_name(
-            message.text or "",
-        )
+        value = clean_name(message.text or "")
 
         if value is None:
-            await message.answer(
-                "Введите корректную фамилию.\n"
-                "Разрешены буквы, пробел, дефис и апостроф.\n"
-                f"Максимальная длина — {NAME_MAX_LENGTH} символов."
-            )
+            await message.answer("Введите корректную фамилию.")
             return
 
-        await state.update_data(
-            last_name=value,
-        )
+        await state.update_data(last_name=value)
+        await state.set_state(Registration.first_name)
 
-        await state.set_state(
-            Registration.first_name,
-        )
+        await message.answer("Введите ваше имя:")
 
-        await message.answer(
-            "Введите ваше имя:"
-        )
+    # --------------------------------------------------------
+    # ИМЯ ПОКУПАТЕЛЯ
+    # --------------------------------------------------------
 
     @router.message(
         Registration.first_name,
         F.text,
         NOT_COMMAND,
     )
-    async def first_name(
+    async def registration_first_name(
         message: Message,
         state: FSMContext,
     ) -> None:
-        """Получает имя пользователя."""
+        value = clean_name(message.text or "")
 
-        value = clean_name(
-            message.text or "",
+        if value is None:
+            await message.answer("Введите корректное имя.")
+            return
+
+        await state.update_data(first_name=value)
+        await state.set_state(Registration.patronymic)
+
+        await message.answer(
+            "Введите ваше отчество или нажмите «Пропустить»:",
+            reply_markup=registration_patronymic_keyboard(),
         )
+
+    # --------------------------------------------------------
+    # ОТЧЕСТВО ПОКУПАТЕЛЯ
+    # --------------------------------------------------------
+
+    @router.message(
+        Registration.patronymic,
+        F.text,
+        NOT_COMMAND,
+    )
+    async def registration_patronymic(
+        message: Message,
+        state: FSMContext,
+    ) -> None:
+        value = clean_name(message.text or "")
 
         if value is None:
             await message.answer(
-                "Введите корректное имя.\n"
-                "Разрешены буквы, пробел, дефис и апостроф.\n"
-                f"Максимальная длина — {NAME_MAX_LENGTH} символов."
+                "Введите корректное отчество "
+                "или нажмите «Пропустить».",
+                reply_markup=registration_patronymic_keyboard(),
             )
             return
 
-        await state.update_data(
-            first_name=value,
-        )
-
-        await state.set_state(
-            Registration.email,
-        )
+        await state.update_data(patronymic=value)
+        await state.set_state(Registration.phone)
 
         await message.answer(
-            "Введите ваш e-mail:"
+            "Теперь поделитесь номером телефона.",
+            reply_markup=phone_request_keyboard(),
         )
+
+    @router.callback_query(
+        Registration.patronymic,
+        F.data == CALLBACK_REGISTRATION_PATRONYMIC_SKIP,
+    )
+    async def registration_patronymic_skip(
+        callback: CallbackQuery,
+        state: FSMContext,
+    ) -> None:
+        if not isinstance(callback.message, Message):
+            await callback.answer()
+            return
+
+        await state.update_data(patronymic=None)
+        await state.set_state(Registration.phone)
+
+        await callback.answer("Отчество пропущено.")
+        await remove_inline_keyboard(callback.message)
+
+        await callback.message.answer(
+            "Теперь поделитесь номером телефона.",
+            reply_markup=phone_request_keyboard(),
+        )
+
+    # --------------------------------------------------------
+    # ТЕЛЕФОН ПОКУПАТЕЛЯ
+    # --------------------------------------------------------
+
+    async def save_phone_and_ask_email(
+        message: Message,
+        state: FSMContext,
+        phone: str,
+    ) -> None:
+        await state.update_data(phone=phone)
+        await state.set_state(Registration.email)
+
+        await message.answer(
+            "Введите ваш e-mail:",
+            reply_markup=remove_reply_keyboard(),
+        )
+
+    @router.message(
+        Registration.phone,
+        F.contact,
+    )
+    async def registration_phone_contact(
+        message: Message,
+        state: FSMContext,
+    ) -> None:
+        if message.from_user is None:
+            return
+
+        contact = message.contact
+
+        # Не принимаем чужой контакт вместо номера владельца аккаунта.
+        if contact.user_id != message.from_user.id:
+            await message.answer(
+                "Пожалуйста, отправьте именно свой номер "
+                "через кнопку Telegram."
+            )
+            return
+
+        phone = clean_phone(contact.phone_number)
+
+        if phone is None:
+            await message.answer(
+                "Не удалось распознать номер. "
+                "Попробуйте ещё раз."
+            )
+            return
+
+        await save_phone_and_ask_email(
+            message,
+            state,
+            phone,
+        )
+
+    @router.message(
+        Registration.phone,
+        F.text,
+        NOT_COMMAND,
+    )
+    async def registration_phone_text(
+        message: Message,
+        state: FSMContext,
+    ) -> None:
+        phone = clean_phone(message.text or "")
+
+        if phone is None:
+            await message.answer(
+                "Не удалось распознать номер телефона.\n"
+                "Нажмите кнопку отправки контакта "
+                "или введите номер вручную."
+            )
+            return
+
+        await save_phone_and_ask_email(
+            message,
+            state,
+            phone,
+        )
+
+    # --------------------------------------------------------
+    # E-MAIL И СОХРАНЕНИЕ ПОКУПАТЕЛЯ
+    # --------------------------------------------------------
 
     @router.message(
         Registration.email,
         F.text,
         NOT_COMMAND,
     )
-    async def email(
+    async def registration_email(
         message: Message,
         state: FSMContext,
         db: Database,
-        settings: Settings,
     ) -> None:
-        """Проверяет e-mail и сохраняет завершённую анкету."""
+        if message.from_user is None:
+            return
 
-        value = clean_email(
-            message.text or "",
-        )
+        email = clean_email(message.text or "")
 
-        if value is None:
+        if email is None:
             await message.answer(
-                "Проверьте правильность e-mail.\n"
+                "Проверьте e-mail.\n"
                 "Пример: name@example.ru"
             )
             return
 
         data = await state.get_data()
 
-        required_fields = {
+        required = {
             "source",
             "last_name",
             "first_name",
+            "phone",
             "consent_accepted",
-            "consent_version",
             "consent_at",
         }
 
-        if not required_fields.issubset(data):
+        if not required.issubset(data):
             await state.clear()
-
             await message.answer(
-                "Не удалось восстановить анкету.\n"
-                "Начните заново командой /start."
+                "Не удалось восстановить анкету. "
+                "Начните заново через /start."
             )
             return
 
         if data.get("consent_accepted") is not True:
             await state.clear()
-
             await message.answer(
                 "Согласие не подтверждено. "
-                "Начните оформление заново через /start."
-            )
-            return
-
-        if data["source"] not in {"site", "direct"}:
-            await state.clear()
-
-            await message.answer(
-                "Некорректный источник заявки. "
-                "Начните оформление заново через /start."
+                "Начните заново через /start."
             )
             return
 
@@ -607,10 +794,11 @@ def create_user_router() -> Router:
                 tg_id=message.from_user.id,
                 last_name=data["last_name"],
                 first_name=data["first_name"],
-                email=value,
+                patronymic=data.get("patronymic"),
+                phone=data["phone"],
+                email=email,
                 source=data["source"],
-                consent_version=data["consent_version"],
-                amount_rub=settings.price_rub,
+                consent_version="1",
                 consent_at=data["consent_at"],
             )
 
@@ -621,30 +809,881 @@ def create_user_router() -> Router:
             )
 
             await message.answer(
-                "Не удалось сохранить заявку. "
-                "Проверьте данные и отправьте e-mail ещё раз."
+                "Не удалось сохранить данные. "
+                "Попробуйте отправить e-mail ещё раз."
             )
             return
 
         await state.clear()
 
         await message.answer(
-            "Анкета успешно сохранена.\n"
-            "Создан платёж со статусом pending — "
-            "ожидает ручной проверки."
+            "Отлично! Данные сохранены.\n"
+            "Теперь можно выбрать билеты.",
+            reply_markup=user_menu_keyboard(),
         )
 
-        await show_payment_screen(
+    # --------------------------------------------------------
+    # ПОКУПКА ОДНОГО БИЛЕТА
+    # --------------------------------------------------------
+
+    async def begin_order(
+        message: Message,
+        state: FSMContext,
+        count: int,
+    ) -> None:
+        if not 1 <= count <= MAX_TICKETS_PER_ORDER:
+            await message.answer(
+                "Можно оформить от 1 до 10 билетов."
+            )
+            return
+
+        await state.clear()
+
+        await state.update_data(
+            ticket_count=count,
+            participant_index=1,
+            participants=[],
+            self_added=False,
+        )
+
+        await ask_participant_type(
             message,
+            state,
+        )
+
+    async def ask_participant_type(
+        message: Message,
+        state: FSMContext,
+    ) -> None:
+        data = await state.get_data()
+
+        index = int(data.get("participant_index", 1))
+        count = int(data.get("ticket_count", 1))
+
+        await state.set_state(
+            OrderFlow.waiting_participant_type,
+        )
+
+        await message.answer(
+            f"<b>Билет {index} из {count}</b>\n\n"
+            "Для кого оформляем билет?",
+            parse_mode=ParseMode.HTML,
+            reply_markup=participant_type_keyboard(),
+        )
+
+    async def add_participant(
+        message: Message,
+        state: FSMContext,
+        settings: Settings,
+        participant: dict[str, Any],
+    ) -> None:
+        data = await state.get_data()
+        participants = data.get("participants", [])
+
+        if not isinstance(participants, list):
+            await state.clear()
+            await message.answer(
+                "Не удалось восстановить заказ. Начните заново."
+            )
+            return
+
+        participants.append(participant)
+
+        await state.update_data(
+            participants=participants,
+        )
+
+        count = int(data.get("ticket_count", 1))
+
+        if len(participants) == count:
+            await state.set_state(
+                OrderFlow.waiting_confirmation,
+            )
+
+            await message.answer(
+                order_preview(
+                    participants,
+                    settings.price_rub,
+                ),
+                parse_mode=ParseMode.HTML,
+                reply_markup=order_confirm_keyboard(),
+            )
+            return
+
+        await state.update_data(
+            participant_index=len(participants) + 1,
+        )
+
+        await ask_participant_type(
+            message,
+            state,
+        )
+
+    @router.callback_query(
+        F.data == CALLBACK_BUY_ONE
+    )
+    async def buy_one(
+        callback: CallbackQuery,
+        state: FSMContext,
+        db: Database,
+    ) -> None:
+        if not await db.has_user(callback.from_user.id):
+            await callback.answer(
+                "Сначала пройдите регистрацию через /start.",
+                show_alert=True,
+            )
+            return
+
+        if not isinstance(callback.message, Message):
+            await callback.answer()
+            return
+
+        await callback.answer()
+
+        await begin_order(
+            callback.message,
+            state,
+            1,
+        )
+
+    @router.callback_query(
+        F.data == CALLBACK_BUY_MULTIPLE
+    )
+    async def buy_multiple(
+        callback: CallbackQuery,
+        state: FSMContext,
+        db: Database,
+    ) -> None:
+        if not await db.has_user(callback.from_user.id):
+            await callback.answer(
+                "Сначала пройдите регистрацию через /start.",
+                show_alert=True,
+            )
+            return
+
+        await state.clear()
+        await state.set_state(
+            OrderFlow.waiting_ticket_count,
+        )
+
+        await callback.answer()
+
+        if isinstance(callback.message, Message):
+            await callback.message.answer(
+                "Сколько билетов хотите приобрести?",
+                reply_markup=ticket_count_keyboard(),
+            )
+
+    @router.callback_query(
+        OrderFlow.waiting_ticket_count,
+        F.data.startswith("order:count:"),
+    )
+    async def choose_ticket_count(
+        callback: CallbackQuery,
+        state: FSMContext,
+    ) -> None:
+        if not isinstance(callback.message, Message):
+            await callback.answer()
+            return
+
+        try:
+            count = int(
+                (callback.data or "").rsplit(":", 1)[1]
+            )
+        except (ValueError, IndexError):
+            await callback.answer(
+                "Некорректное количество.",
+                show_alert=True,
+            )
+            return
+
+        if not 2 <= count <= MAX_TICKETS_PER_ORDER:
+            await callback.answer(
+                "Выберите от 2 до 10 билетов.",
+                show_alert=True,
+            )
+            return
+
+        await callback.answer()
+
+        await begin_order(
+            callback.message,
+            state,
+            count,
+        )
+
+    # --------------------------------------------------------
+    # УЧАСТНИК: ПОКУПАТЕЛЬ
+    # --------------------------------------------------------
+
+    @router.callback_query(
+        OrderFlow.waiting_participant_type,
+        F.data == CALLBACK_PARTICIPANT_ME,
+    )
+    async def participant_me(
+        callback: CallbackQuery,
+        state: FSMContext,
+        db: Database,
+        settings: Settings,
+    ) -> None:
+        if not isinstance(callback.message, Message):
+            await callback.answer()
+            return
+
+        data = await state.get_data()
+
+        if data.get("self_added"):
+            await callback.answer(
+                "Ваши данные уже добавлены в этот заказ.",
+                show_alert=True,
+            )
+            return
+
+        profile = await db.get_user(
+            callback.from_user.id,
+        )
+
+        if profile is None:
+            await state.clear()
+            await callback.answer(
+                "Анкета не найдена. Начните заново.",
+                show_alert=True,
+            )
+            return
+
+        participant = {
+            "last_name": profile["last_name"],
+            "first_name": profile["first_name"],
+            "patronymic": profile.get("patronymic"),
+        }
+
+        await state.update_data(
+            self_added=True,
+        )
+
+        await callback.answer("Ваши данные добавлены.")
+
+        await add_participant(
+            callback.message,
+            state,
+            settings,
+            participant,
+        )
+
+    # --------------------------------------------------------
+    # УЧАСТНИК: ДРУГОЙ ЧЕЛОВЕК
+    # --------------------------------------------------------
+
+    @router.callback_query(
+        OrderFlow.waiting_participant_type,
+        F.data == CALLBACK_PARTICIPANT_OTHER,
+    )
+    async def participant_other(
+        callback: CallbackQuery,
+        state: FSMContext,
+    ) -> None:
+        if not isinstance(callback.message, Message):
+            await callback.answer()
+            return
+
+        data = await state.get_data()
+
+        index = int(data.get("participant_index", 1))
+        count = int(data.get("ticket_count", 1))
+
+        await state.set_state(
+            OrderFlow.waiting_last_name,
+        )
+
+        await callback.answer()
+
+        await callback.message.answer(
+            f"Участник {index} из {count}.\n\n"
+            "Введите фамилию:"
+        )
+
+    @router.message(
+        OrderFlow.waiting_last_name,
+        F.text,
+        NOT_COMMAND,
+    )
+    async def participant_last_name(
+        message: Message,
+        state: FSMContext,
+    ) -> None:
+        value = clean_name(message.text or "")
+
+        if value is None:
+            await message.answer("Введите корректную фамилию.")
+            return
+
+        await state.update_data(
+            current_last_name=value,
+        )
+
+        await state.set_state(
+            OrderFlow.waiting_first_name,
+        )
+
+        await message.answer("Введите имя:")
+
+    @router.message(
+        OrderFlow.waiting_first_name,
+        F.text,
+        NOT_COMMAND,
+    )
+    async def participant_first_name(
+        message: Message,
+        state: FSMContext,
+    ) -> None:
+        value = clean_name(message.text or "")
+
+        if value is None:
+            await message.answer("Введите корректное имя.")
+            return
+
+        await state.update_data(
+            current_first_name=value,
+        )
+
+        await state.set_state(
+            OrderFlow.waiting_patronymic,
+        )
+
+        await message.answer(
+            "Введите отчество или нажмите «Пропустить»:",
+            reply_markup=skip_patronymic_keyboard(),
+        )
+
+    @router.message(
+        OrderFlow.waiting_patronymic,
+        F.text,
+        NOT_COMMAND,
+    )
+    async def participant_patronymic(
+        message: Message,
+        state: FSMContext,
+        settings: Settings,
+    ) -> None:
+        value = clean_name(message.text or "")
+
+        if value is None:
+            await message.answer(
+                "Введите корректное отчество "
+                "или нажмите «Пропустить».",
+                reply_markup=skip_patronymic_keyboard(),
+            )
+            return
+
+        data = await state.get_data()
+
+        participant = {
+            "last_name": data["current_last_name"],
+            "first_name": data["current_first_name"],
+            "patronymic": value,
+        }
+
+        await add_participant(
+            message,
+            state,
+            settings,
+            participant,
+        )
+
+    @router.callback_query(
+        OrderFlow.waiting_patronymic,
+        F.data == CALLBACK_PATRONYMIC_SKIP,
+    )
+    async def participant_patronymic_skip(
+        callback: CallbackQuery,
+        state: FSMContext,
+        settings: Settings,
+    ) -> None:
+        if not isinstance(callback.message, Message):
+            await callback.answer()
+            return
+
+        data = await state.get_data()
+
+        participant = {
+            "last_name": data["current_last_name"],
+            "first_name": data["current_first_name"],
+            "patronymic": None,
+        }
+
+        await callback.answer("Отчество пропущено.")
+        await remove_inline_keyboard(callback.message)
+
+        await add_participant(
+            callback.message,
+            state,
+            settings,
+            participant,
+        )
+
+    # --------------------------------------------------------
+    # ПОДТВЕРЖДЕНИЕ И СОЗДАНИЕ ЗАКАЗА
+    # --------------------------------------------------------
+
+    @router.callback_query(
+        OrderFlow.waiting_confirmation,
+        F.data == CALLBACK_ORDER_CONFIRM,
+    )
+    async def order_confirm(
+        callback: CallbackQuery,
+        state: FSMContext,
+        db: Database,
+        settings: Settings,
+    ) -> None:
+        if not isinstance(callback.message, Message):
+            await callback.answer()
+            return
+
+        data = await state.get_data()
+        participants = data.get("participants", [])
+        ticket_count = int(data.get("ticket_count", 0))
+
+        if (
+            not isinstance(participants, list)
+            or not 1 <= ticket_count <= MAX_TICKETS_PER_ORDER
+            or len(participants) != ticket_count
+        ):
+            await state.clear()
+            await callback.answer(
+                "Не удалось проверить заказ.",
+                show_alert=True,
+            )
+            return
+
+        try:
+            order_id = await db.create_order(
+                tg_id=callback.from_user.id,
+                participants=participants,
+                price_per_ticket_rub=settings.price_rub,
+            )
+
+        except Exception as error:
+            logger.error(
+                "Ошибка создания заказа: %s",
+                type(error).__name__,
+            )
+            await callback.answer(
+                "Не удалось создать заказ. Попробуйте позже.",
+                show_alert=True,
+            )
+            return
+
+        await state.clear()
+        await callback.answer("Заказ создан.")
+        await remove_inline_keyboard(callback.message)
+
+        await callback.message.answer(
+            f"✅ Заказ №{order_id} создан!\n\n"
+            f"Билетов: {ticket_count}\n"
+            f"Сумма: {ticket_count * settings.price_rub} ₽."
+        )
+
+        if ticket_count > 1:
+            await callback.message.answer(
+                f"Оплатите каждый билет отдельным платежом "
+                f"по {settings.price_rub} ₽.\n"
+                "Для каждого платежа отправьте отдельный чек."
+            )
+
+        await show_order_payment_screen(
+            callback.message,
             db,
             settings,
+            order_id,
+            callback.from_user.id,
         )
+
+    # --------------------------------------------------------
+    # МОИ ЗАКАЗЫ
+    # --------------------------------------------------------
+
+    async def show_user_orders(
+        message: Message,
+        db: Database,
+        tg_id: int,
+    ) -> None:
+        orders = await db.get_user_orders(tg_id)
+
+        if not orders:
+            await message.answer(
+                "У вас пока нет заказов.",
+                reply_markup=user_menu_keyboard(),
+            )
+            return
+
+        await message.answer(
+            "Ваши заказы. Выберите нужный:",
+            reply_markup=user_orders_keyboard(orders),
+        )
+
+    @router.callback_query(
+        F.data == CALLBACK_MY_ORDERS
+    )
+    async def my_orders(
+        callback: CallbackQuery,
+        db: Database,
+    ) -> None:
+        await callback.answer()
+
+        if isinstance(callback.message, Message):
+            await show_user_orders(
+                callback.message,
+                db,
+                callback.from_user.id,
+            )
+
+    @router.callback_query(
+        F.data.startswith(f"{CALLBACK_ORDER_OPEN_PREFIX}:")
+    )
+    async def open_order(
+        callback: CallbackQuery,
+        db: Database,
+        settings: Settings,
+    ) -> None:
+        if not isinstance(callback.message, Message):
+            await callback.answer()
+            return
+
+        try:
+            order_id = int(
+                (callback.data or "").rsplit(":", 1)[1]
+            )
+        except (ValueError, IndexError):
+            await callback.answer(
+                "Некорректный номер заказа.",
+                show_alert=True,
+            )
+            return
+
+        await callback.answer()
+
+        await show_order_payment_screen(
+            callback.message,
+            db,
+            settings,
+            order_id,
+            callback.from_user.id,
+        )
+
+    # --------------------------------------------------------
+    # КОМАНДА /PAY
+    # --------------------------------------------------------
+
+    @router.message(Command("pay"))
+    async def pay(
+        message: Message,
+        state: FSMContext,
+        db: Database,
+    ) -> None:
+        await state.clear()
+
+        if message.from_user is None:
+            return
+
+        if not await db.has_user(message.from_user.id):
+            await message.answer(
+                "Сначала пройдите регистрацию через /start."
+            )
+            return
+
+        await show_user_orders(
+            message,
+            db,
+            message.from_user.id,
+        )
+
+    # --------------------------------------------------------
+    # ПРОСМОТР ВЫДАННЫХ БИЛЕТОВ
+    # --------------------------------------------------------
+
+    @router.message(Command("tickets"))
+    async def tickets(
+        message: Message,
+        db: Database,
+    ) -> None:
+        if message.from_user is None:
+            return
+
+        items = await db.get_user_tickets(
+            message.from_user.id,
+        )
+
+        if not items:
+            await message.answer(
+                "Пока нет оплаченных билетов."
+            )
+            return
+
+        for item in items:
+            full_name = participant_full_name(item)
+
+            await message.answer(
+                "🎟 <b>Ваш билет</b>\n\n"
+                f"Заказ: №{item['order_id']}\n"
+                f"Участник: {html.escape(full_name)}\n"
+                f"Билет: №{item['position']}\n"
+                f"Номер: <code>{html.escape(item['ticket_code'])}</code>\n\n"
+                "Сохраните этот номер для входа.",
+                parse_mode=ParseMode.HTML,
+            )
+
+    # --------------------------------------------------------
+    # НАЧАЛО ОТПРАВКИ ЧЕКА
+    # --------------------------------------------------------
+
+    @router.callback_query(
+        F.data.startswith(f"{CALLBACK_RECEIPT_START_PREFIX}:")
+    )
+    async def receipt_start(
+        callback: CallbackQuery,
+        state: FSMContext,
+        db: Database,
+    ) -> None:
+        try:
+            payment_id = int(
+                (callback.data or "").rsplit(":", 1)[1]
+            )
+        except (ValueError, IndexError):
+            await callback.answer(
+                "Некорректный номер платежа.",
+                show_alert=True,
+            )
+            return
+
+        payment = await db.get_payment_for_user(
+            payment_id,
+            callback.from_user.id,
+        )
+
+        if payment is None or payment["payment_status"] != "pending":
+            await callback.answer(
+                "Платёж не найден или уже оплачен.",
+                show_alert=True,
+            )
+            return
+
+        if payment["receipt_status"] == "submitted":
+            await callback.answer(
+                "Чек уже отправлен на проверку.",
+                show_alert=True,
+            )
+            return
+
+        await state.clear()
+        await state.set_state(
+            OrderFlow.waiting_receipt,
+        )
+        await state.update_data(
+            receipt_payment_id=payment_id,
+        )
+
+        await callback.answer()
+
+        if isinstance(callback.message, Message):
+            await callback.message.answer(
+                f"Отправьте чек за билет №{payment['position']}.\n\n"
+                "Можно отправить фотографию или PDF-файл.\n"
+                "Проверьте, чтобы на чеке были видны сумма и дата платежа.\n\n"
+                "Для отмены отправьте /cancel."
+            )
+
+    @router.callback_query(
+        F.data == CALLBACK_RECEIPT_STATUS
+    )
+    async def receipt_status(
+        callback: CallbackQuery,
+    ) -> None:
+        await callback.answer(
+            "Чек уже отправлен. Дождитесь проверки администратора.",
+            show_alert=True,
+        )
+
+    # --------------------------------------------------------
+    # ПОЛУЧЕНИЕ ЧЕКА
+    # --------------------------------------------------------
+
+    @router.message(
+        OrderFlow.waiting_receipt,
+        F.photo | F.document,
+    )
+    async def receive_receipt(
+        message: Message,
+        state: FSMContext,
+        bot: Bot,
+        db: Database,
+        settings: Settings,
+    ) -> None:
+        if message.from_user is None:
+            return
+
+        data = await state.get_data()
+        payment_id = data.get("receipt_payment_id")
+
+        if not isinstance(payment_id, int):
+            await state.clear()
+            await message.answer(
+                "Не удалось определить платёж. Откройте заказ через /pay."
+            )
+            return
+
+        if message.photo:
+            media = message.photo[-1]
+
+            if media.file_size and media.file_size > MAX_RECEIPT_SIZE:
+                await message.answer(
+                    "Файл слишком большой. Максимальный размер — 10 МБ."
+                )
+                return
+
+            file_id = media.file_id
+            file_type = "photo"
+
+        else:
+            document = message.document
+
+            if document is None:
+                return
+
+            if (
+                document.file_size
+                and document.file_size > MAX_RECEIPT_SIZE
+            ):
+                await message.answer(
+                    "Файл слишком большой. Максимальный размер — 10 МБ."
+                )
+                return
+
+            mime_type = document.mime_type or ""
+
+            if mime_type not in {
+                "application/pdf",
+                "image/jpeg",
+                "image/png",
+            }:
+                await message.answer(
+                    "Принимаются только PDF, JPG и PNG."
+                )
+                return
+
+            file_id = document.file_id
+            file_type = "document"
+
+        try:
+            saved = await db.save_receipt(
+                payment_id=payment_id,
+                tg_id=message.from_user.id,
+                file_id=file_id,
+                file_type=file_type,
+            )
+
+        except Exception as error:
+            logger.error(
+                "Ошибка сохранения чека: %s",
+                type(error).__name__,
+            )
+
+            await message.answer(
+                "Не удалось сохранить чек. Попробуйте отправить его ещё раз."
+            )
+            return
+
+        if not saved:
+            await message.answer(
+                "Этот платёж уже оплачен или чек отправлен ранее."
+            )
+            await state.clear()
+            return
+
+        payment = await db.get_payment_review(
+            payment_id,
+        )
+
+        if payment is None:
+            await state.clear()
+            await message.answer(
+                "Чек сохранён, но не удалось загрузить информацию о платеже."
+            )
+            return
+
+        caption = receipt_caption(payment)
+        keyboard = admin_payment_review_keyboard(payment_id)
+
+        try:
+            if file_type == "photo":
+                await bot.send_photo(
+                    chat_id=settings.admin_chat_id,
+                    photo=file_id,
+                    caption=caption,
+                    parse_mode=ParseMode.HTML,
+                    reply_markup=keyboard,
+                )
+            else:
+                await bot.send_document(
+                    chat_id=settings.admin_chat_id,
+                    document=file_id,
+                    caption=caption,
+                    parse_mode=ParseMode.HTML,
+                    reply_markup=keyboard,
+                )
+
+            admin_notified = True
+
+        except Exception as error:
+            logger.error(
+                "Не удалось отправить чек администратору: %s",
+                type(error).__name__,
+            )
+            admin_notified = False
+
+        await state.clear()
+
+        if admin_notified:
+            await message.answer(
+                "✅ Чек отправлен администратору.\n"
+                "После проверки вы получите билет."
+            )
+        else:
+            await message.answer(
+                "Чек сохранён, но уведомление администратору не отправилось. "
+                "Пожалуйста, свяжитесь с поддержкой."
+            )
+
+        if payment["order_id"] is not None:
+            await show_order_payment_screen(
+                message,
+                db,
+                settings,
+                int(payment["order_id"]),
+                message.from_user.id,
+            )
+
+    @router.message(
+        OrderFlow.waiting_receipt
+    )
+    async def receipt_wrong_file(
+        message: Message,
+    ) -> None:
+        await message.answer(
+            "Пожалуйста, отправьте фотографию чека или PDF-файл.\n"
+            "Для отмены отправьте /cancel."
+        )
+
+    # --------------------------------------------------------
+    # РЕКВИЗИТЫ И ИНСТРУКЦИИ
+    # --------------------------------------------------------
 
     @router.callback_query(
         F.data.in_(
             {
                 CALLBACK_PAYMENT_DETAILS,
                 CALLBACK_PAYMENT_HELP,
+                CALLBACK_PAYMENT_QR_HELP,
+                CALLBACK_PAYMENT_SBP_HELP,
             }
         )
     )
@@ -652,32 +1691,44 @@ def create_user_router() -> Router:
         callback: CallbackQuery,
         db: Database,
     ) -> None:
-        """Показывает реквизиты или контакт поддержки."""
-
-        if not isinstance(callback.message, Message):
-            await callback.answer(
-                "Сообщение недоступно.",
-                show_alert=True,
-            )
-            return
-
-        if not await db.has_user(callback.from_user.id):
-            await callback.answer(
-                "Сначала оформите заявку через /start.",
-                show_alert=True,
-            )
-            return
-
         await callback.answer()
 
         if callback.data == CALLBACK_PAYMENT_DETAILS:
             text = await details_text(db)
+
+        elif callback.data == CALLBACK_PAYMENT_QR_HELP:
+            text = qr_instructions_text()
+
+        elif callback.data == CALLBACK_PAYMENT_SBP_HELP:
+            text = sbp_instructions_text()
+
         else:
             text = await help_text(db)
 
-        await callback.message.answer(
-            text,
-            parse_mode=ParseMode.HTML,
+        if isinstance(callback.message, Message):
+            await callback.message.answer(
+                text,
+                parse_mode=ParseMode.HTML,
+            )
+
+    # --------------------------------------------------------
+    # УДАЛЕНИЕ ПЕРСОНАЛЬНЫХ ДАННЫХ
+    # --------------------------------------------------------
+
+    @router.message(Command("delete"))
+    async def delete_request(
+        message: Message,
+        state: FSMContext,
+    ) -> None:
+        await state.clear()
+        await state.update_data(
+            delete_confirmation=True,
+        )
+
+        await message.answer(
+            "Вы действительно хотите удалить свою анкету, "
+            "заказы и связанные платежи?",
+            reply_markup=delete_keyboard(),
         )
 
     @router.callback_query(
@@ -693,79 +1744,69 @@ def create_user_router() -> Router:
         state: FSMContext,
         db: Database,
     ) -> None:
-        """Подтверждает или отменяет удаление анкеты."""
-
         if not isinstance(callback.message, Message):
-            await callback.answer(
-                "Сообщение недоступно.",
-                show_alert=True,
-            )
+            await callback.answer()
             return
 
         data = await state.get_data()
 
         if data.get("delete_confirmation") is not True:
             await callback.answer(
-                "Кнопка устарела. Отправьте /delete заново.",
+                "Кнопка устарела. Используйте /delete.",
                 show_alert=True,
             )
             return
 
         await state.clear()
-
         await callback.answer()
-
-        await remove_inline_keyboard(
-            callback.message,
-        )
+        await remove_inline_keyboard(callback.message)
 
         if callback.data == CALLBACK_DELETE_YES:
             try:
                 await db.delete_user(
                     callback.from_user.id,
                 )
-
             except Exception as error:
                 logger.error(
                     "Ошибка удаления данных: %s",
                     type(error).__name__,
                 )
-
                 await callback.message.answer(
-                    "Не удалось выполнить удаление. "
-                    "Попробуйте повторить команду /delete."
+                    "Не удалось удалить данные. Попробуйте позже."
                 )
                 return
 
             await callback.message.answer(
-                "Ваша анкета и связанные с ней платежи "
-                "удалены из базы бота."
+                "Ваша анкета, заказы и связанные платежи удалены."
             )
-
         else:
             await callback.message.answer(
-                "Удаление отменено. Данные не изменены."
+                "Удаление отменено."
             )
+
+    # --------------------------------------------------------
+    # НЕИЗВЕСТНЫЕ КНОПКИ
+    # --------------------------------------------------------
 
     @router.callback_query()
     async def stale_callback(
         callback: CallbackQuery,
     ) -> None:
-        """Обрабатывает устаревшие и неизвестные кнопки."""
-
         await callback.answer(
             "Кнопка устарела. Начните заново через /start.",
             show_alert=True,
         )
 
+    # --------------------------------------------------------
+    # НЕИЗВЕСТНЫЕ СООБЩЕНИЯ
+    # --------------------------------------------------------
+
     @router.message()
     async def fallback(
         message: Message,
     ) -> None:
-        """Обрабатывает неизвестные сообщения."""
-
         await message.answer(
-            "Не удалось распознать сообщение.\n\n"
+            "Не удалось распознать сообщение.\n"
             "Для начала работы отправьте /start.\n"
             "Для отмены используйте /cancel."
         )
