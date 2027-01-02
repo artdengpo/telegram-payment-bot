@@ -436,10 +436,24 @@ class TelegramUserRegistryMiddleware(BaseMiddleware):
 
         if db is not None and user is not None:
             try:
-                await remember_telegram_user(
-                    db,
-                    user,
+                settings = data.get("settings")
+                is_registered = await db.has_user(int(user.id))
+                is_staff = (
+                    settings is not None
+                    and await has_checkin_access(
+                        db,
+                        int(user.id),
+                        settings,
+                    )
                 )
+
+                # Не создаём запись о случайном пользователе до
+                # завершения регистрации и принятия согласия.
+                if is_registered or is_staff:
+                    await remember_telegram_user(
+                        db,
+                        user,
+                    )
             except Exception:
                 # Сбой обновления справочника
                 # не должен ломать команды бота.
