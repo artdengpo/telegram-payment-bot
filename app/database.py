@@ -554,6 +554,41 @@ class Database:
 
         return dict(row) if row is not None else None
 
+    async def update_user_consent(
+        self,
+        tg_id: int,
+        consent_version: str,
+        consent_at: str,
+    ) -> bool:
+        """Обновляет версию и время согласия существующего пользователя."""
+
+        if not consent_version or len(consent_version) > 50:
+            raise ValueError("Некорректная версия согласия")
+
+        if not consent_at or len(consent_at) > 64:
+            raise ValueError("Некорректное время согласия")
+
+        async with self._lock:
+            connection = self.conn
+
+            try:
+                await connection.execute("BEGIN IMMEDIATE")
+
+                cursor = await connection.execute(
+                    "UPDATE users SET consent_version = ?, consent_at = ? "
+                    "WHERE tg_id = ?",
+                    (consent_version, consent_at, tg_id),
+                )
+                updated = cursor.rowcount
+                await cursor.close()
+
+                await connection.commit()
+                return updated == 1
+
+            except Exception:
+                await connection.rollback()
+                raise
+
     async def delete_user(
         self,
         tg_id: int,
