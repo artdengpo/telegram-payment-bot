@@ -23,6 +23,7 @@ from app.handlers import (
 from app.menu import create_menu_router
 from app.receipt_admin import create_receipt_admin_router
 from app.staff_access import (
+    ConsentVersionMiddleware,
     TelegramUserRegistryMiddleware,
     ensure_staff_table,
 )
@@ -114,6 +115,15 @@ def create_dispatcher(
 
     dispatcher.callback_query.outer_middleware(
         TelegramUserRegistryMiddleware(),
+    )
+
+    # Не разрешаем покупательские действия со старой версией согласия.
+    dispatcher.message.outer_middleware(
+        ConsentVersionMiddleware(),
+    )
+
+    dispatcher.callback_query.outer_middleware(
+        ConsentVersionMiddleware(),
     )
 
     dispatcher.errors.register(on_error)
