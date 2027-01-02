@@ -1464,41 +1464,6 @@ def create_user_router() -> Router:
         )
 
     # --------------------------------------------------------
-    # ПРОСМОТР ВЫДАННЫХ БИЛЕТОВ
-    # --------------------------------------------------------
-
-    @router.message(Command("tickets"))
-    async def tickets(
-        message: Message,
-        db: Database,
-    ) -> None:
-        if message.from_user is None:
-            return
-
-        items = await db.get_user_tickets(
-            message.from_user.id,
-        )
-
-        if not items:
-            await message.answer(
-                "Пока нет оплаченных билетов."
-            )
-            return
-
-        for item in items:
-            full_name = participant_full_name(item)
-
-            await message.answer(
-                "🎟 <b>Ваш билет</b>\n\n"
-                f"Заказ: №{item['order_id']}\n"
-                f"Участник: {html.escape(full_name)}\n"
-                f"Билет: №{item['position']}\n"
-                f"Номер: <code>{html.escape(item['ticket_code'])}</code>\n\n"
-                "Сохраните этот номер для входа.",
-                parse_mode=ParseMode.HTML,
-            )
-
-    # --------------------------------------------------------
     # НАЧАЛО ОТПРАВКИ ЧЕКА
     # --------------------------------------------------------
 
