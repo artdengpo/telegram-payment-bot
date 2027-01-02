@@ -22,12 +22,12 @@ from app.web_scanner import validate_telegram_init_data
 BOT_TOKEN = "123456:TEST_TOKEN_FOR_UNIT_TESTS"
 
 
-def make_init_data(*, auth_date: int | None = None) -> str:
+def make_init_data(\n    *,\n    auth_date: int | None = None,\n    user_id: int = 123456789,\n) -> str:
     values = {
         "auth_date": str(auth_date or int(time.time())),
         "query_id": "AAEAAExample",
         "user": json.dumps(
-            {"id": 123456789, "first_name": "Test"},
+            {"id": user_id, "first_name": "Test"},
             separators=(",", ":"),
         ),
     }
@@ -98,6 +98,12 @@ class MiniAppSecurityTests(unittest.TestCase):
         init_data = make_init_data(
             auth_date=int(time.time()) + 120,
         )
+        self.assertIsNone(
+            validate_telegram_init_data(init_data, BOT_TOKEN)
+        )
+
+    def test_non_positive_user_id_is_rejected(self) -> None:
+        init_data = make_init_data(user_id=0)
         self.assertIsNone(
             validate_telegram_init_data(init_data, BOT_TOKEN)
         )
