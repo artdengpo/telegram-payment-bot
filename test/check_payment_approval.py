@@ -69,6 +69,22 @@ class PaymentApprovalTests(unittest.IsolatedAsyncioTestCase):
             row = await cursor.fetchone()
         return str(row["status"])
 
+    async def test_consent_version_is_updated_transactionally(self) -> None:
+        updated = await self.db.update_user_consent(
+            987654321,
+            "policy-2",
+            "2027-01-02T01:00:00+00:00",
+        )
+
+        self.assertTrue(updated)
+
+        user = await self.db.get_user(987654321)
+        self.assertEqual(user["consent_version"], "policy-2")
+        self.assertEqual(
+            user["consent_at"],
+            "2027-01-02T01:00:00+00:00",
+        )
+
     async def test_manual_approval_requires_receipt(self) -> None:
         ticket = await self.db.approve_payment(
             self.payment_id,
