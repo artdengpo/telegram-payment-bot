@@ -3,7 +3,7 @@
 import logging
 import os
 
-from aiogram import F, Router
+from aiogram import Bot, F, Router
 from aiogram.enums import ChatType
 from aiogram.exceptions import TelegramBadRequest
 from aiogram.filters import BaseFilter, Command, CommandObject
@@ -13,6 +13,7 @@ from app.config import Settings
 from app.database import Database
 from app.keyboards import admin_payment_review_keyboard
 from app.staff_access import has_admin_access
+from app.ticket_delivery import fallback_ticket_text, send_ticket_files
 
 
 logger = logging.getLogger(__name__)
@@ -65,41 +66,6 @@ class ReceiptAdminCallbackFilter(BaseFilter):
         )
 
 
-def _ticket_text(
-    ticket: dict,
-) -> str:
-    """Формирует текст выданного билета."""
-
-    patronymic = ticket.get("patronymic")
-
-    full_name = " ".join(
-        item
-        for item in (
-            ticket.get("last_name"),
-            ticket.get("first_name"),
-            patronymic,
-        )
-        if item
-    )
-
-    test_label = (
-        "\n\n⚠️ ТЕСТОВЫЙ БИЛЕТ. НЕ ДЕЙСТВИТЕЛЕН."
-        if ticket.get("test_mode")
-        else ""
-    )
-
-    return (
-        "🎟 <b>Ваш билет готов!</b>\n\n"
-        f"Участник: {full_name}\n"
-        f"Заказ: №{ticket['order_id']}\n"
-        f"Билет: №{ticket['position']}\n"
-        f"Номер билета: <code>{ticket['ticket_code']}</code>\n\n"
-        "Сохраните это сообщение и предъявите номер билета "
-        "при входе на мероприятие."
-        f"{test_label}"
-    )
-
-
 def _review_text(
     payment: dict,
 ) -> str:
@@ -136,20 +102,6 @@ def _review_text(
         f"Участник: {participant_name or 'не указан'}\n\n"
         "Проверьте поступление денег в интернет-банке "
         "перед подтверждением."
-    )
-
-
-async def _send_ticket(
-    bot,
-    tg_id: int,
-    ticket: dict,
-) -> None:
-    """Отправляет билет покупателю в Telegram."""
-
-    await bot.send_message(
-        chat_id=tg_id,
-        text=_ticket_text(ticket),
-        parse_mode="HTML",
     )
 
 
@@ -275,7 +227,8 @@ def create_receipt_admin_router() -> Router:
         message: Message,
         command: CommandObject,
         db: Database,
-        bot,
+        bot: Bot,
+        settings: Settings,
     ) -> None:
         """Тестовое подтверждение без реального платежа."""
 
@@ -315,16 +268,28 @@ def create_receipt_admin_router() -> Router:
             return
 
         try:
-            await _send_ticket(
+            await send_ticket_files(
                 bot,
                 int(ticket["tg_id"]),
                 ticket,
+                db,
+                settings,
             )
         except Exception as error:
             logger.error(
                 "Не удалось отправить тестовый билет: %s",
                 type(error).__name__,
             )
+            try:
+                await bot.send_message(
+                    chat_id=int(ticket["tg_id"]),
+                    text=fallback_ticket_text(ticket),
+                )
+            except Exception as fallback_error:
+                logger.error(
+                    "Не удалось отправить резервное сообщение о тестовом билете: %s",
+                    type(fallback_error).__name__,
+                )
 
         await message.answer(
             f"Тестовый платёж №{payment_id} подтверждён.\n"
@@ -336,8 +301,9 @@ def create_receipt_admin_router() -> Router:
     )
     async def approve_payment(
         callback: CallbackQuery,
-        bot,
+        bot: Bot,
         db: Database,
+        settings: Settings,
     ) -> None:
         """Подтверждает платёж и выдаёт билет."""
 
@@ -386,6 +352,16 @@ def create_receipt_admin_router() -> Router:
                 "Не удалось отправить билет: %s",
                 type(error).__name__,
             )
+            try:
+                await bot.send_message(
+                    chat_id=int(ticket["tg_id"]),
+                    text=fallback_ticket_text(ticket),
+                )
+            except Exception as fallback_error:
+                logger.error(
+                    "Не удалось отправить резервное сообщение о билете: %s",
+                    type(fallback_error).__name__,
+                )
 
         await _close_review_message(
             callback.message,
