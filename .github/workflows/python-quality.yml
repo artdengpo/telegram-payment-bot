@@ -32,7 +32,7 @@ jobs:
         run: python -m compileall -q app test
 
       - name: Test payment approval atomicity
-        run: python test/check_payment_approval.py
+        run: python -m test.check_payment_approval
 
       - name: Test exports and Mini App security
-        run: python test/check_security.py
+        run: python -m test.check_security
