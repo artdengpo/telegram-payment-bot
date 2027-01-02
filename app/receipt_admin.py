@@ -342,10 +342,12 @@ def create_receipt_admin_router() -> Router:
         )
 
         try:
-            await _send_ticket(
+            await send_ticket_files(
                 bot,
                 int(ticket["tg_id"]),
                 ticket,
+                db,
+                settings,
             )
         except Exception as error:
             logger.error(
