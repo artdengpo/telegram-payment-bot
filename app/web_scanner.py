@@ -72,17 +72,24 @@ def validate_telegram_init_data(
         return None
 
     try:
-        values = dict(
-            parse_qsl(
-                init_data,
-                keep_blank_values=True,
-                strict_parsing=True,
-            )
+        pairs = parse_qsl(
+            init_data,
+            keep_blank_values=True,
+            strict_parsing=True,
         )
 
+        # Повторяющиеся ключи делают интерпретацию initData неоднозначной.
+        keys = [key for key, _ in pairs]
+        if len(keys) != len(set(keys)):
+            return None
+
+        values = dict(pairs)
         received_hash = values.pop("hash", None)
 
-        if not received_hash:
+        if (
+            not received_hash
+            or not re.fullmatch(r"[A-Fa-f0-9]{64}", received_hash)
+        ):
             return None
 
         data_check_string = "\n".join(
@@ -109,8 +116,17 @@ def validate_telegram_init_data(
             return None
 
         auth_date = int(values.get("auth_date", "0"))
+        now = int(time.time())
 
-        if auth_date <= 0 or abs(time.time() - auth_date) > 3600:
+        if auth_date <= 0:
+            return None
+
+        # Разрешаем только небольшой запас на рассинхронизацию часов.
+        # Данные из будущего не должны проходить проверку.
+        if auth_date > now + 30:
+            return None
+
+        if now - auth_date > 3600:
             return None
 
         user_data = json.loads(values.get("user", "{}"))
