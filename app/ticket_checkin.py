@@ -27,6 +27,7 @@ from aiogram.types import (
 
 from app.config import Settings
 from app.database import Database
+from app.staff_access import has_checkin_access
 
 
 logger = logging.getLogger(__name__)
@@ -46,34 +47,48 @@ class CheckinStates(StatesGroup):
 
 
 class TicketCheckinAdminFilter(BaseFilter):
-    """Разрешает проверку билетов только администраторам."""
+    """Разрешает проверку билетов сотрудникам с нужной ролью."""
 
     async def __call__(
         self,
         message: Message,
         settings: Settings,
+        db: Database,
     ) -> bool:
         user = message.from_user
 
-        return (
-            user is not None
-            and user.id in settings.checkin_ids
-            and message.chat.type == ChatType.PRIVATE
+        if user is None:
+            return False
+
+        if message.chat.type != ChatType.PRIVATE:
+            return False
+
+        return await has_checkin_access(
+            db,
+            user.id,
+            settings,
         )
 
 
 class TicketCheckinCallbackFilter(BaseFilter):
-    """Проверяет администратора для кнопок проверки билетов."""
+    """Проверяет доступ сотрудника к кнопкам сканера."""
 
     async def __call__(
         self,
         callback: CallbackQuery,
         settings: Settings,
+        db: Database,
     ) -> bool:
-        return (
-            callback.from_user.id in settings.checkin_ids
-            and isinstance(callback.message, Message)
-            and callback.message.chat.type == ChatType.PRIVATE
+        if not isinstance(callback.message, Message):
+            return False
+
+        if callback.message.chat.type != ChatType.PRIVATE:
+            return False
+
+        return await has_checkin_access(
+            db,
+            callback.from_user.id,
+            settings,
         )
 
 

@@ -12,25 +12,31 @@ from aiogram.types import CallbackQuery, Message
 from app.config import Settings
 from app.database import Database
 from app.keyboards import admin_payment_review_keyboard
+from app.staff_access import has_admin_access
 
 
 logger = logging.getLogger(__name__)
 
 
 class ReceiptAdminFilter(BaseFilter):
-    """Проверяет администратора."""
+    """Проверяет права администратора для работы с оплатами."""
 
     async def __call__(
         self,
         message: Message,
         settings: Settings,
+        db: Database,
     ) -> bool:
-        user = message.from_user
+        if message.from_user is None:
+            return False
 
-        return (
-            user is not None
-            and user.id in settings.admin_ids
-            and message.chat.type == ChatType.PRIVATE
+        if message.chat.type != ChatType.PRIVATE:
+            return False
+
+        return await has_admin_access(
+            db,
+            message.from_user.id,
+            settings,
         )
 
 
@@ -41,18 +47,21 @@ class ReceiptAdminCallbackFilter(BaseFilter):
         self,
         callback: CallbackQuery,
         settings: Settings,
+        db: Database,
     ) -> bool:
-        user = callback.from_user
-
-        if user.id not in settings.admin_ids:
-            return False
-
         if not isinstance(callback.message, Message):
             return False
 
-        return callback.message.chat.id == settings.admin_chat_id or (
-            callback.message.chat.type == ChatType.PRIVATE
-            and callback.message.chat.id in settings.admin_ids
+        if not await has_admin_access(
+            db,
+            callback.from_user.id,
+            settings,
+        ):
+            return False
+
+        return (
+            callback.message.chat.id == settings.admin_chat_id
+            or callback.message.chat.type == ChatType.PRIVATE
         )
 
 

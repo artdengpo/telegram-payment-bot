@@ -25,6 +25,7 @@ from aiogram.types import (
 from app.config import Settings
 from app.database import Database
 from app.ticket_checkin import _redeem_ticket
+from app.staff_access import has_checkin_access
 
 
 logger = logging.getLogger(__name__)
@@ -40,17 +41,24 @@ TICKET_CODE_RE = re.compile(r"^TKT-[A-F0-9]{10}$")
 
 
 class ScannerAdminFilter(BaseFilter):
-    """Разрешает запуск сканера только администраторам."""
+    """Разрешает запуск сканера сотрудникам с правом проверки."""
 
     async def __call__(
         self,
         message: Message,
         settings: Settings,
+        db: Database,
     ) -> bool:
-        return (
-            message.from_user is not None
-            and message.from_user.id in settings.checkin_ids
-            and message.chat.type == ChatType.PRIVATE
+        if message.from_user is None:
+            return False
+
+        if message.chat.type != ChatType.PRIVATE:
+            return False
+
+        return await has_checkin_access(
+            db,
+            message.from_user.id,
+            settings,
         )
 
 
@@ -309,10 +317,13 @@ def create_scanner_app(
                 status=403,
             )
 
-        if admin_id not in settings.checkin_ids:
+        if not await has_checkin_access(
+            db,
+            admin_id,
+            settings,
+        ):
             logger.warning(
-                "Mini App: пользователь ID %s "
-                "не является главным администратором.",
+                "Mini App: у пользователя ID %s нет доступа к проверке.",
                 admin_id,
             )
 

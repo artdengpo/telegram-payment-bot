@@ -26,10 +26,12 @@ from PIL import Image, UnidentifiedImageError
 
 from app.config import Settings
 from app.database import Database
+from app.admin_dashboard import admin_dashboard_keyboard
 from app.keyboards import LINK_TITLES
 from app.payments import is_valid_payment_url
 from app.reports import build_csv, build_xlsx
 from app.states import AdminUpload
+from app.staff_access import has_admin_access
 
 
 logger = logging.getLogger(__name__)
@@ -53,43 +55,49 @@ LINK_ALIASES = {
 
 
 class IsAdmin(BaseFilter):
-    """Проверяет администратора по числовому Telegram ID."""
+    """Проверяет права администратора."""
 
     async def __call__(
         self,
         message: Message,
         settings: Settings,
+        db: Database,
     ) -> bool:
         user = message.from_user
 
         if user is None:
             return False
 
-        if user.id not in settings.admin_ids:
+        if message.chat.type != ChatType.PRIVATE:
             return False
 
-        # Административные команды разрешены только
-        # в личном чате с ботом.
-        return message.chat.type == ChatType.PRIVATE
+        return await has_admin_access(
+            db,
+            user.id,
+            settings,
+        )
 
 
 class IsAdminCallback(BaseFilter):
-    """Проверяет права администратора для callback-запросов."""
+    """Проверяет права администратора для кнопок."""
 
     async def __call__(
         self,
         callback: CallbackQuery,
         settings: Settings,
+        db: Database,
     ) -> bool:
-        user = callback.from_user
-
-        if user.id not in settings.admin_ids:
-            return False
-
         if not isinstance(callback.message, Message):
             return False
 
-        return callback.message.chat.type == ChatType.PRIVATE
+        if callback.message.chat.type != ChatType.PRIVATE:
+            return False
+
+        return await has_admin_access(
+            db,
+            callback.from_user.id,
+            settings,
+        )
 
 
 def _validate_link_for_admin(url: str) -> bool:
@@ -554,16 +562,9 @@ def create_admin_router() -> Router:
 
         await message.answer(
             "АДМИНИСТРАТИВНАЯ ПАНЕЛЬ\n\n"
-            "/setqr — загрузить или заменить QR-код\n"
-            "/setlink <sbp|tbank|alfa|vtb> <https://...> — "
-            "установить банковскую ссылку\n"
-            "/setcontact <контакт> — изменить контакт поддержки\n"
-            "/setdetails <текст> — изменить реквизиты\n"
-            "/users — просмотреть заявки пользователей\n"
-            "/stats — посмотреть статистику бота\n"
-            "/export — отправить CSV и XLSX в админ-чат\n"
-            "/cancel — отменить текущее действие\n\n"
-            "Для удаления банковской ссылки укажите вместо URL символ -."
+            "Выберите раздел, чтобы посмотреть функции бота, "
+            "команды и примеры их использования.",
+            reply_markup=admin_dashboard_keyboard(),
         )
 
     @router.message(Command("stats"))

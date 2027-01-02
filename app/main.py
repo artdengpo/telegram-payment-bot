@@ -14,6 +14,7 @@ from aiogram.fsm.storage.memory import (
 from aiogram.types import BotCommand, ErrorEvent
 
 from app.admin import create_admin_router
+from app.admin_dashboard import create_admin_dashboard_router
 from app.config import Settings, load_settings
 from app.database import Database
 from app.handlers import (
@@ -22,6 +23,10 @@ from app.handlers import (
 )
 from app.menu import create_menu_router
 from app.receipt_admin import create_receipt_admin_router
+from app.staff_access import ensure_staff_table
+from app.staff_admin import create_staff_admin_router
+from app.staff_access import ensure_staff_table
+from app.staff_admin import create_staff_admin_router
 from app.ticket_checkin import create_ticket_checkin_router
 from app.ticket_delivery import create_ticket_delivery_router
 from app.web_scanner import start_scanner_server
@@ -104,6 +109,9 @@ def create_dispatcher(
     dispatcher.errors.register(on_error)
 
     dispatcher.include_router(create_admin_router())
+    dispatcher.include_router(create_admin_dashboard_router())
+    dispatcher.include_router(create_staff_admin_router())
+    dispatcher.include_router(create_staff_admin_router())
     dispatcher.include_router(create_ticket_delivery_router())
     dispatcher.include_router(create_ticket_checkin_router())
     dispatcher.include_router(create_receipt_admin_router())
@@ -127,6 +135,11 @@ async def run() -> None:
 
     try:
         await db.connect()
+        await ensure_staff_table(db)
+
+        # Отдельная таблица ролей сотрудников.
+        # Существующие заявки, оплаты и билеты не затрагиваются.
+        await ensure_staff_table(db)
 
         scanner_runner, _ = await start_scanner_server(
             settings,
