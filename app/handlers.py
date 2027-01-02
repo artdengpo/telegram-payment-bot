@@ -498,6 +498,7 @@ def create_user_router() -> Router:
     async def consent_yes(
         callback: CallbackQuery,
         state: FSMContext,
+        settings: Settings,
     ) -> None:
         if not isinstance(callback.message, Message):
             await callback.answer(
@@ -518,6 +519,7 @@ def create_user_router() -> Router:
 
         await state.update_data(
             consent_accepted=True,
+            consent_version=settings.consent_version,
             consent_at=datetime.now(
                 timezone.utc
             ).isoformat(timespec="seconds"),
@@ -770,6 +772,7 @@ def create_user_router() -> Router:
             "first_name",
             "phone",
             "consent_accepted",
+            "consent_version",
             "consent_at",
         }
 
@@ -798,7 +801,7 @@ def create_user_router() -> Router:
                 phone=data["phone"],
                 email=email,
                 source=data["source"],
-                consent_version="1",
+                consent_version=data["consent_version"],
                 consent_at=data["consent_at"],
             )
 
