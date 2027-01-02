@@ -49,7 +49,7 @@ class ScannerAdminFilter(BaseFilter):
     ) -> bool:
         return (
             message.from_user is not None
-            and message.from_user.id in settings.admin_ids
+            and message.from_user.id in settings.checkin_ids
             and message.chat.type == ChatType.PRIVATE
         )
 
@@ -309,7 +309,7 @@ def create_scanner_app(
                 status=403,
             )
 
-        if admin_id not in settings.admin_ids:
+        if admin_id not in settings.checkin_ids:
             logger.warning(
                 "Mini App: пользователь ID %s "
                 "не является главным администратором.",

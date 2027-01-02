@@ -57,7 +57,7 @@ class TicketCheckinAdminFilter(BaseFilter):
 
         return (
             user is not None
-            and user.id in settings.admin_ids
+            and user.id in settings.checkin_ids
             and message.chat.type == ChatType.PRIVATE
         )
 
@@ -71,7 +71,7 @@ class TicketCheckinCallbackFilter(BaseFilter):
         settings: Settings,
     ) -> bool:
         return (
-            callback.from_user.id in settings.admin_ids
+            callback.from_user.id in settings.checkin_ids
             and isinstance(callback.message, Message)
             and callback.message.chat.type == ChatType.PRIVATE
         )
