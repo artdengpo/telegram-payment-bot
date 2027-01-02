@@ -606,17 +606,35 @@ class Database:
                 )
 
                 # Справочник Telegram-профилей не связан внешним ключом
-                # с users. Удаляем запись обычного покупателя, но сохраняем
-                # профиль сотрудника, если он нужен для управления доступом.
-                await _execute(
-                    connection,
-                    "DELETE FROM telegram_users "
-                    "WHERE tg_id = ? "
-                    "AND NOT EXISTS ("
-                    "SELECT 1 FROM staff WHERE staff.tg_id = ?"
-                    ")",
-                    (tg_id, tg_id),
-                )
+                # с users. Проверяем наличие служебных таблиц, поскольку
+                # Database может использоваться отдельно от staff middleware.
+                async with connection.execute(
+                    "SELECT name FROM sqlite_master "
+                    "WHERE type = 'table' "
+                    "AND name IN ('telegram_users', 'staff')"
+                ) as cursor:
+                    support_tables = {
+                        row["name"]
+                        for row in await cursor.fetchall()
+                    }
+
+                if "telegram_users" in support_tables:
+                    if "staff" in support_tables:
+                        await _execute(
+                            connection,
+                            "DELETE FROM telegram_users "
+                            "WHERE tg_id = ? "
+                            "AND NOT EXISTS ("
+                            "SELECT 1 FROM staff WHERE staff.tg_id = ?"
+                            ")",
+                            (tg_id, tg_id),
+                        )
+                    else:
+                        await _execute(
+                            connection,
+                            "DELETE FROM telegram_users WHERE tg_id = ?",
+                            (tg_id,),
+                        )
 
                 await connection.commit()
 
