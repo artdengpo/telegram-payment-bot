@@ -299,8 +299,8 @@ BOT_TEST_MODE=false
 
 ```powershell
 python -m compileall -q app test
-python test/check_payment_approval.py
-python test/check_security.py
+python -m test.check_payment_approval
+python -m test.check_security
 ```
 
 Проверки включают:
