@@ -10,6 +10,7 @@ import unittest
 from pathlib import Path
 
 from app.database import Database
+from app.staff_access import ensure_staff_table
 
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
@@ -25,6 +26,7 @@ class PaymentApprovalTests(unittest.IsolatedAsyncioTestCase):
             Path(self.temp_dir.name) / "test.sqlite3",
         )
         await self.db.connect()
+        await ensure_staff_table(self.db)
 
         await self.db.register(
             tg_id=987654321,
@@ -84,6 +86,70 @@ class PaymentApprovalTests(unittest.IsolatedAsyncioTestCase):
             user["consent_at"],
             "2027-01-02T01:00:00+00:00",
         )
+
+    async def test_delete_user_removes_non_staff_telegram_profile(self) -> None:
+        cursor = await self.db.conn.execute(
+            "INSERT INTO telegram_users "
+            "(tg_id, username, first_name, last_name, updated_at) "
+            "VALUES (?, ?, ?, ?, ?)",
+            (
+                987654321,
+                "test_user",
+                "Тест",
+                "Тестов",
+                "2027-01-02T00:00:00+00:00",
+            ),
+        )
+        await cursor.close()
+        await self.db.conn.commit()
+
+        await self.db.delete_user(987654321)
+
+        self.assertIsNone(await self.db.get_user(987654321))
+        async with self.db.conn.execute(
+            "SELECT 1 FROM telegram_users WHERE tg_id = ?",
+            (987654321,),
+        ) as cursor:
+            self.assertIsNone(await cursor.fetchone())
+
+    async def test_delete_user_preserves_staff_registry_profile(self) -> None:
+        cursor = await self.db.conn.execute(
+            "INSERT INTO telegram_users "
+            "(tg_id, username, first_name, last_name, updated_at) "
+            "VALUES (?, ?, ?, ?, ?)",
+            (
+                987654321,
+                "staff_user",
+                "Сотрудник",
+                "Тестовый",
+                "2027-01-02T00:00:00+00:00",
+            ),
+        )
+        await cursor.close()
+
+        cursor = await self.db.conn.execute(
+            "INSERT INTO staff (tg_id, role, added_by, created_at) "
+            "VALUES (?, 'checker', ?, ?)",
+            (
+                987654321,
+                111111111,
+                "2027-01-02T00:00:00+00:00",
+            ),
+        )
+        await cursor.close()
+        await self.db.conn.commit()
+
+        await self.db.delete_user(987654321)
+
+        self.assertIsNone(await self.db.get_user(987654321))
+        async with self.db.conn.execute(
+            "SELECT username FROM telegram_users WHERE tg_id = ?",
+            (987654321,),
+        ) as cursor:
+            row = await cursor.fetchone()
+
+        self.assertIsNotNone(row)
+        self.assertEqual(row["username"], "staff_user")
 
     async def test_manual_approval_requires_receipt(self) -> None:
         ticket = await self.db.approve_payment(
