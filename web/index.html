@@ -1,0 +1,1856 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+
+    <meta name="theme-color" content="#0D0D0D">
+    <meta name="description" content="Официальная страница мероприятия. Информация, фотографии и оформление билетов.">
+
+    <title>Мероприятие — билеты</title>
+
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Oswald:wght@400;500;600;700&display=swap" rel="stylesheet">
+
+    <style>
+        :root {
+            --bg: #0D0D0D;
+            --surface: #171715;
+            --surface-light: #22211F;
+            --stone: #C8C3B8;
+            --paper: #E8E4DA;
+            --red: #D92B2B;
+            --muted: #89857D;
+            --line: rgba(200, 195, 184, 0.23);
+
+            --font-heading: "Oswald", "Arial Narrow", sans-serif;
+            --font-body: "Inter", Arial, sans-serif;
+
+            --content-width: 1440px;
+
+            --space-1: 8px;
+            --space-2: 16px;
+            --space-3: 24px;
+            --space-4: 48px;
+            --space-5: 88px;
+
+            --shadow: 0 20px 70px rgba(0, 0, 0, .55);
+        }
+
+        * {
+            box-sizing: border-box;
+            margin: 0;
+            padding: 0;
+        }
+
+        html {
+            scroll-behavior: smooth;
+            scroll-padding-top: 85px;
+        }
+
+        body {
+            background: var(--bg);
+            color: var(--stone);
+            font-family: var(--font-body);
+            overflow-x: hidden;
+        }
+
+        body::before {
+            content: "";
+            position: fixed;
+            inset: 0;
+            z-index: 20;
+            pointer-events: none;
+            opacity: .13;
+            background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 180 180' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)' opacity='.25'/%3E%3C/svg%3E");
+        }
+
+        a {
+            color: inherit;
+            text-decoration: none;
+        }
+
+        button {
+            font: inherit;
+        }
+
+        img {
+            display: block;
+            max-width: 100%;
+        }
+
+        .container {
+            width: min(var(--content-width), calc(100% - 64px));
+            margin-inline: auto;
+        }
+
+        .eyebrow {
+            color: var(--red);
+            font-size: 11px;
+            font-weight: 800;
+            letter-spacing: .22em;
+            text-transform: uppercase;
+        }
+
+        .section-heading {
+            display: flex;
+            align-items: flex-end;
+            justify-content: space-between;
+            gap: 20px;
+            margin-bottom: 34px;
+            padding-bottom: 18px;
+            border-bottom: 1px solid var(--line);
+        }
+
+        .section-heading h2 {
+            margin-top: 9px;
+            font: 600 clamp(34px, 5vw, 64px)/.95 var(--font-heading);
+            text-transform: uppercase;
+            letter-spacing: -.025em;
+        }
+
+        .section-number {
+            color: var(--muted);
+            font: 500 14px var(--font-heading);
+        }
+
+        /* HEADER */
+
+        .header {
+            position: absolute;
+            z-index: 30;
+            top: 0;
+            left: 0;
+            width: 100%;
+            border-bottom: 1px solid rgba(255,255,255,.18);
+        }
+
+        .header-inner {
+            min-height: 76px;
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 24px;
+        }
+
+        .brand {
+            font: 700 22px var(--font-heading);
+            color: var(--paper);
+            letter-spacing: .05em;
+        }
+
+        .brand span {
+            color: var(--red);
+        }
+
+        .nav {
+            display: flex;
+            gap: 30px;
+            align-items: center;
+        }
+
+        .nav a {
+            color: rgba(232,228,218,.75);
+            font-size: 11px;
+            font-weight: 700;
+            letter-spacing: .12em;
+            text-transform: uppercase;
+            transition: color .2s ease;
+        }
+
+        .nav a:hover {
+            color: var(--red);
+        }
+
+        .header-button {
+            border: 1px solid var(--stone);
+            padding: 12px 18px;
+            color: var(--paper);
+            text-transform: uppercase;
+            font-size: 11px;
+            letter-spacing: .12em;
+            font-weight: 800;
+            transition: background .2s ease, color .2s ease;
+        }
+
+        .header-button:hover {
+            background: var(--stone);
+            color: var(--bg);
+        }
+
+        /* HERO */
+
+        .hero {
+            position: relative;
+            min-height: min(900px, 100svh);
+            min-height: max(680px, 100svh);
+            display: flex;
+            align-items: flex-end;
+            overflow: hidden;
+            background: #171715;
+        }
+
+        .hero-image {
+            position: absolute;
+            inset: 0;
+            background:
+                linear-gradient(90deg, rgba(0,0,0,.85), rgba(0,0,0,.28) 75%),
+                linear-gradient(0deg, #0D0D0D 0%, transparent 65%),
+                url("assets/hero.jpg") center 42% / cover no-repeat;
+            filter: grayscale(100%) contrast(1.13);
+            transform: scale(1.015);
+        }
+
+        .hero::after {
+            content: "";
+            position: absolute;
+            inset: 0;
+            pointer-events: none;
+            background:
+                linear-gradient(110deg, transparent 55%, rgba(0,0,0,.35)),
+                radial-gradient(ellipse at center, transparent 30%, rgba(0,0,0,.5));
+        }
+
+        .hero-content {
+            position: relative;
+            z-index: 2;
+            width: 100%;
+            padding-top: 130px;
+            padding-bottom: 80px;
+        }
+
+        .hero-label {
+            display: flex;
+            align-items: center;
+            gap: 12px;
+            margin-bottom: 24px;
+        }
+
+        .hero-label::before {
+            content: "";
+            width: 38px;
+            height: 2px;
+            background: var(--red);
+        }
+
+        .hero-label span {
+            color: var(--paper);
+            font-size: 11px;
+            font-weight: 800;
+            letter-spacing: .24em;
+            text-transform: uppercase;
+        }
+
+        .hero h1 {
+            max-width: 1050px;
+            color: var(--paper);
+            font: 700 clamp(64px, 12vw, 158px)/.83 var(--font-heading);
+            letter-spacing: -.035em;
+            text-transform: uppercase;
+            overflow-wrap: anywhere;
+        }
+
+        .hero h1 .accent {
+            color: var(--red);
+        }
+
+        .hero-description {
+            max-width: 530px;
+            color: rgba(232,228,218,.75);
+            margin-top: 29px;
+            font-size: 14px;
+            line-height: 1.8;
+        }
+
+        .hero-meta {
+            display: flex;
+            flex-wrap: wrap;
+            align-items: center;
+            gap: 28px;
+            margin-top: 33px;
+            padding-top: 23px;
+            border-top: 1px solid var(--line);
+        }
+
+        .meta-item {
+            display: flex;
+            flex-direction: column;
+            gap: 7px;
+        }
+
+        .meta-item small {
+            color: var(--muted);
+            font-size: 10px;
+            letter-spacing: .17em;
+            text-transform: uppercase;
+        }
+
+        .meta-item strong {
+            color: var(--paper);
+            font: 500 20px var(--font-heading);
+            text-transform: uppercase;
+        }
+
+        .hero-actions {
+            display: flex;
+            align-items: center;
+            flex-wrap: wrap;
+            gap: 15px;
+            margin-top: 38px;
+        }
+
+        .button {
+            min-height: 54px;
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            gap: 15px;
+            border: 1px solid transparent;
+            padding: 0 26px;
+            cursor: pointer;
+            font-size: 11px;
+            font-weight: 800;
+            letter-spacing: .14em;
+            text-transform: uppercase;
+            transition: .2s ease;
+        }
+
+        .button-primary {
+            background: var(--red);
+            color: white;
+        }
+
+        .button-primary:hover {
+            background: #ad1d1d;
+            transform: translateY(-2px);
+        }
+
+        .button-outline {
+            border-color: var(--line);
+            color: var(--paper);
+            background: transparent;
+        }
+
+        .button-outline:hover {
+            border-color: var(--stone);
+        }
+
+        /* TICKER */
+
+        .ticker {
+            overflow: hidden;
+            background: var(--red);
+            color: white;
+        }
+
+        .ticker-track {
+            display: flex;
+            align-items: center;
+            width: max-content;
+            gap: 42px;
+            padding: 13px 0;
+            animation: ticker 30s linear infinite;
+        }
+
+        .ticker span {
+            font: 600 13px var(--font-heading);
+            letter-spacing: .16em;
+            text-transform: uppercase;
+        }
+
+        .ticker .dot {
+            font-size: 18px;
+            color: rgba(255,255,255,.65);
+        }
+
+        @keyframes ticker {
+            to {
+                transform: translateX(-50%);
+            }
+        }
+
+        /* ABOUT */
+
+        .about {
+            padding: var(--space-5) 0;
+        }
+
+        .about-grid {
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            gap: 70px;
+        }
+
+        .about-title {
+            color: var(--paper);
+            max-width: 650px;
+            font: 600 clamp(40px, 6vw, 75px)/.98 var(--font-heading);
+            text-transform: uppercase;
+        }
+
+        .about-title span {
+            color: var(--red);
+        }
+
+        .about-copy {
+            max-width: 560px;
+            color: var(--muted);
+            font-size: 14px;
+            line-height: 1.9;
+        }
+
+        .about-copy p + p {
+            margin-top: 18px;
+        }
+
+        .about-note {
+            margin-top: 28px;
+            padding-left: 18px;
+            border-left: 2px solid var(--red);
+            color: var(--stone);
+        }
+
+        /* GALLERY */
+
+        .gallery-section {
+            padding: 20px 0 var(--space-5);
+        }
+
+        .gallery-grid {
+            display: grid;
+            grid-template-columns: repeat(4, 1fr);
+            grid-auto-rows: 245px;
+            gap: 8px;
+        }
+
+        .gallery-item {
+            position: relative;
+            overflow: hidden;
+            border: 1px solid rgba(200,195,184,.1);
+            background: #242321;
+            cursor: zoom-in;
+        }
+
+        .gallery-item:nth-child(1),
+        .gallery-item:nth-child(6) {
+            grid-row: span 2;
+        }
+
+        .gallery-item:nth-child(4) {
+            grid-column: span 2;
+        }
+
+        .gallery-item img {
+            width: 100%;
+            height: 100%;
+            object-fit: cover;
+            filter: grayscale(100%) brightness(.72) contrast(1.1);
+            transition: transform .6s ease, filter .6s ease;
+        }
+
+        .gallery-item:hover img {
+            transform: scale(1.04);
+            filter: grayscale(0%) brightness(.9);
+        }
+
+        .gallery-item::after {
+            content: "";
+            position: absolute;
+            inset: 0;
+            background: linear-gradient(0deg, rgba(0,0,0,.45), transparent 55%);
+            pointer-events: none;
+        }
+
+        .gallery-label {
+            position: absolute;
+            z-index: 2;
+            left: 15px;
+            bottom: 14px;
+            color: white;
+            font: 500 14px var(--font-heading);
+            letter-spacing: .1em;
+            text-transform: uppercase;
+        }
+
+        /* TICKETS */
+
+        .tickets-section {
+            padding: var(--space-5) 0;
+            background:
+                linear-gradient(rgba(200,195,184,.025) 1px, transparent 1px),
+                linear-gradient(90deg, rgba(200,195,184,.025) 1px, transparent 1px);
+            background-size: 44px 44px;
+        }
+
+        .ticket-layout {
+            display: grid;
+            grid-template-columns: 1.3fr .7fr;
+            gap: 45px;
+            align-items: start;
+        }
+
+        .ticket-list {
+            display: grid;
+            gap: 16px;
+        }
+
+        .ticket {
+            display: grid;
+            grid-template-columns: 1fr 190px;
+            min-height: 250px;
+            background: var(--paper);
+            color: #141412;
+            overflow: hidden;
+            box-shadow: var(--shadow);
+        }
+
+        .ticket-main {
+            position: relative;
+            padding: 28px;
+            border-right: 1px dashed rgba(20,20,18,.4);
+        }
+
+        .ticket-main::after,
+        .ticket-main::before {
+            content: "";
+            position: absolute;
+            right: -9px;
+            z-index: 2;
+            width: 17px;
+            height: 17px;
+            border-radius: 50%;
+            background: var(--bg);
+        }
+
+        .ticket-main::before {
+            top: -9px;
+        }
+
+        .ticket-main::after {
+            bottom: -9px;
+        }
+
+        .ticket-type {
+            color: #77736B;
+            font-size: 10px;
+            font-weight: 800;
+            letter-spacing: .18em;
+            text-transform: uppercase;
+        }
+
+        .ticket-main h3 {
+            margin-top: 14px;
+            font: 700 clamp(34px, 5vw, 55px)/.95 var(--font-heading);
+            text-transform: uppercase;
+        }
+
+        .ticket-price {
+            margin-top: 15px;
+            font: 700 34px var(--font-heading);
+        }
+
+        .ticket-description {
+            margin-top: 16px;
+            color: #57544D;
+            font-size: 12px;
+            line-height: 1.7;
+        }
+
+        .ticket-conditions {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 9px 18px;
+            margin-top: 22px;
+        }
+
+        .ticket-conditions span {
+            font-size: 10px;
+            font-weight: 700;
+            text-transform: uppercase;
+        }
+
+        .ticket-conditions span::before {
+            content: "+";
+            color: var(--red);
+            margin-right: 6px;
+        }
+
+        .ticket-side {
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            gap: 13px;
+            padding: 18px;
+            background: #D9D5CC;
+            text-align: center;
+        }
+
+        .ticket-side-label {
+            color: #555149;
+            font: 600 11px var(--font-heading);
+            letter-spacing: .1em;
+            text-transform: uppercase;
+        }
+
+        .qr-preview {
+            width: 100px;
+            height: 100px;
+            display: grid;
+            place-items: center;
+            border: 7px solid white;
+            background:
+                repeating-conic-gradient(#111 0% 25%, #fff 0% 50%) 0 0 / 12px 12px;
+            position: relative;
+        }
+
+        .qr-preview::after {
+            content: "PREVIEW";
+            position: absolute;
+            padding: 5px;
+            background: #fff;
+            color: #111;
+            font-size: 8px;
+            font-weight: 900;
+            letter-spacing: .05em;
+        }
+
+        .ticket-side small {
+            color: #68635B;
+            font-size: 9px;
+        }
+
+        .ticket-action {
+            width: 100%;
+            border: none;
+            background: #151513;
+            color: white;
+            min-height: 43px;
+            padding: 8px;
+            font-size: 10px;
+            font-weight: 800;
+            text-transform: uppercase;
+            letter-spacing: .1em;
+            cursor: pointer;
+            transition: background .2s ease;
+        }
+
+        .ticket-action:hover {
+            background: var(--red);
+        }
+
+        .ticket-info {
+            padding-top: 5px;
+        }
+
+        .ticket-info h3 {
+            color: var(--paper);
+            font: 600 32px var(--font-heading);
+            text-transform: uppercase;
+        }
+
+        .ticket-info p {
+            margin-top: 18px;
+            color: var(--muted);
+            font-size: 13px;
+            line-height: 1.85;
+        }
+
+        .ticket-info ul {
+            display: grid;
+            gap: 13px;
+            margin-top: 27px;
+            list-style: none;
+        }
+
+        .ticket-info li {
+            display: flex;
+            align-items: flex-start;
+            gap: 12px;
+            color: var(--stone);
+            font-size: 12px;
+            line-height: 1.6;
+        }
+
+        .ticket-info li::before {
+            content: "/";
+            color: var(--red);
+            font-weight: 900;
+        }
+
+        /* HOW IT WORKS */
+
+        .process-section {
+            padding: var(--space-5) 0;
+        }
+
+        .process-grid {
+            display: grid;
+            grid-template-columns: repeat(3, 1fr);
+            border-top: 1px solid var(--line);
+            border-bottom: 1px solid var(--line);
+        }
+
+        .process-item {
+            min-height: 185px;
+            padding: 28px;
+            border-right: 1px solid var(--line);
+        }
+
+        .process-item:last-child {
+            border-right: none;
+        }
+
+        .process-number {
+            color: var(--red);
+            font: 600 13px var(--font-heading);
+        }
+
+        .process-item h3 {
+            margin-top: 26px;
+            color: var(--paper);
+            font: 600 26px var(--font-heading);
+            text-transform: uppercase;
+        }
+
+        .process-item p {
+            margin-top: 10px;
+            color: var(--muted);
+            font-size: 12px;
+            line-height: 1.7;
+        }
+
+        /* FOOTER */
+
+        .footer {
+            padding: 55px 0 25px;
+            border-top: 1px solid var(--line);
+            background: #090909;
+        }
+
+        .footer-grid {
+            display: grid;
+            grid-template-columns: 1.4fr 1fr 1fr;
+            gap: 45px;
+        }
+
+        .footer-brand {
+            color: var(--paper);
+            font: 700 36px var(--font-heading);
+            text-transform: uppercase;
+        }
+
+        .footer-copy {
+            max-width: 360px;
+            margin-top: 14px;
+            color: var(--muted);
+            font-size: 12px;
+            line-height: 1.8;
+        }
+
+        .footer-heading {
+            color: var(--stone);
+            font-size: 10px;
+            font-weight: 800;
+            letter-spacing: .17em;
+            text-transform: uppercase;
+        }
+
+        .footer-links {
+            display: grid;
+            gap: 13px;
+            margin-top: 17px;
+        }
+
+        .footer-links a,
+        .footer-links span {
+            color: var(--muted);
+            font-size: 12px;
+        }
+
+        .footer-bottom {
+            display: flex;
+            flex-wrap: wrap;
+            align-items: center;
+            justify-content: space-between;
+            gap: 15px;
+            margin-top: 50px;
+            padding-top: 19px;
+            border-top: 1px solid var(--line);
+            color: #69665F;
+            font-size: 10px;
+        }
+
+        /* MODAL */
+
+        .modal {
+            position: fixed;
+            inset: 0;
+            z-index: 100;
+            display: none;
+            place-items: center;
+            padding: 18px;
+            background: rgba(0,0,0,.86);
+            backdrop-filter: blur(7px);
+        }
+
+        .modal.open {
+            display: grid;
+        }
+
+        .modal-panel {
+            width: min(560px, 100%);
+            max-height: 90svh;
+            overflow-y: auto;
+            padding: 30px;
+            border: 1px solid var(--line);
+            background: #141412;
+            box-shadow: var(--shadow);
+            animation: modal-in .22s ease-out;
+        }
+
+        @keyframes modal-in {
+            from {
+                transform: translateY(14px);
+                opacity: 0;
+            }
+            to {
+                transform: translateY(0);
+                opacity: 1;
+            }
+        }
+
+        .modal-top {
+            display: flex;
+            align-items: flex-start;
+            justify-content: space-between;
+            gap: 20px;
+            padding-bottom: 20px;
+            border-bottom: 1px solid var(--line);
+        }
+
+        .modal-top h2 {
+            color: var(--paper);
+            font: 600 35px var(--font-heading);
+            text-transform: uppercase;
+        }
+
+        .modal-close {
+            border: 1px solid var(--line);
+            width: 39px;
+            height: 39px;
+            background: transparent;
+            color: var(--stone);
+            cursor: pointer;
+            font-size: 20px;
+        }
+
+        .order-summary {
+            display: grid;
+            gap: 14px;
+            margin: 24px 0;
+        }
+
+        .summary-row {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 15px;
+            color: var(--muted);
+            font-size: 12px;
+        }
+
+        .summary-row strong {
+            color: var(--paper);
+            font-size: 14px;
+        }
+
+        .summary-total {
+            padding-top: 16px;
+            border-top: 1px solid var(--line);
+        }
+
+        .summary-total strong {
+            color: var(--red);
+            font: 700 28px var(--font-heading);
+        }
+
+        .quantity-control {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 20px;
+            margin-top: 25px;
+            padding: 15px;
+            border: 1px solid var(--line);
+        }
+
+        .quantity-control label {
+            color: var(--stone);
+            font-size: 12px;
+        }
+
+        .quantity-control input {
+            width: 80px;
+            border: 1px solid var(--line);
+            padding: 9px;
+            outline: none;
+            background: var(--surface);
+            color: var(--paper);
+            font: 600 16px var(--font-heading);
+        }
+
+        .consent {
+            display: flex;
+            align-items: flex-start;
+            gap: 11px;
+            margin: 22px 0;
+            color: var(--muted);
+            font-size: 11px;
+            line-height: 1.7;
+        }
+
+        .consent input {
+            flex: 0 0 auto;
+            width: 17px;
+            height: 17px;
+            margin-top: 2px;
+            accent-color: var(--red);
+        }
+
+        .consent a {
+            color: var(--stone);
+            text-decoration: underline;
+        }
+
+        .modal-submit {
+            width: 100%;
+        }
+
+        .modal-note {
+            margin-top: 15px;
+            color: var(--muted);
+            font-size: 10px;
+            line-height: 1.7;
+            text-align: center;
+        }
+
+        /* LIGHTBOX */
+
+        .lightbox {
+            position: fixed;
+            inset: 0;
+            z-index: 120;
+            display: none;
+            align-items: center;
+            justify-content: center;
+            padding: 25px;
+            background: rgba(0,0,0,.95);
+        }
+
+        .lightbox.open {
+            display: flex;
+        }
+
+        .lightbox img {
+            max-width: 95vw;
+            max-height: 88svh;
+            object-fit: contain;
+        }
+
+        .lightbox-close {
+            position: absolute;
+            top: 20px;
+            right: 24px;
+            width: 45px;
+            height: 45px;
+            border: 1px solid var(--line);
+            color: white;
+            background: transparent;
+            font-size: 25px;
+            cursor: pointer;
+        }
+
+        /* RESPONSIVE */
+
+        @media (max-width: 900px) {
+            .gallery-grid {
+                grid-template-columns: repeat(2, 1fr);
+                grid-auto-rows: 220px;
+            }
+
+            .about-grid,
+            .ticket-layout {
+                grid-template-columns: 1fr;
+                gap: 35px;
+            }
+
+            .ticket-info {
+                max-width: 650px;
+            }
+
+            .footer-grid {
+                grid-template-columns: 1fr 1fr;
+            }
+
+            .footer-grid > div:first-child {
+                grid-column: span 2;
+            }
+        }
+
+        @media (max-width: 600px) {
+            .container {
+                width: calc(100% - 36px);
+            }
+
+            .header-inner {
+                min-height: 65px;
+            }
+
+            .nav {
+                display: none;
+            }
+
+            .header-button {
+                padding: 10px 12px;
+                font-size: 9px;
+            }
+
+            .hero {
+                min-height: 780px;
+                min-height: 100svh;
+            }
+
+            .hero-content {
+                padding-top: 115px;
+                padding-bottom: 45px;
+            }
+
+            .hero h1 {
+                font-size: clamp(62px, 17vw, 100px);
+            }
+
+            .hero-description {
+                font-size: 12px;
+            }
+
+            .hero-meta {
+                gap: 18px;
+            }
+
+            .meta-item strong {
+                font-size: 17px;
+            }
+
+            .hero-actions {
+                flex-direction: column;
+                align-items: stretch;
+            }
+
+            .hero-actions .button {
+                width: 100%;
+            }
+
+            .section-heading {
+                align-items: flex-start;
+            }
+
+            .section-heading h2 {
+                font-size: 44px;
+            }
+
+            .about,
+            .process-section,
+            .tickets-section {
+                padding: 65px 0;
+            }
+
+            .about-grid {
+                gap: 25px;
+            }
+
+            .about-title {
+                font-size: 47px;
+            }
+
+            .gallery-grid {
+                grid-template-columns: repeat(2, 1fr);
+                grid-auto-rows: 160px;
+                gap: 5px;
+            }
+
+            .gallery-item:nth-child(1),
+            .gallery-item:nth-child(6) {
+                grid-row: span 2;
+            }
+
+            .gallery-item:nth-child(4) {
+                grid-column: span 1;
+            }
+
+            .ticket {
+                grid-template-columns: 1fr 112px;
+                min-height: 255px;
+            }
+
+            .ticket-main {
+                padding: 19px 15px;
+            }
+
+            .ticket-main h3 {
+                font-size: 34px;
+            }
+
+            .ticket-price {
+                font-size: 28px;
+            }
+
+            .ticket-conditions {
+                gap: 8px;
+            }
+
+            .ticket-conditions span {
+                font-size: 8px;
+            }
+
+            .ticket-side {
+                padding: 10px;
+            }
+
+            .qr-preview {
+                width: 76px;
+                height: 76px;
+            }
+
+            .process-grid {
+                grid-template-columns: 1fr;
+            }
+
+            .process-item {
+                min-height: 140px;
+                border-right: none;
+                border-bottom: 1px solid var(--line);
+                padding: 22px 12px;
+            }
+
+            .process-item:last-child {
+                border-bottom: none;
+            }
+
+            .process-item h3 {
+                margin-top: 15px;
+            }
+
+            .footer-grid {
+                grid-template-columns: 1fr;
+                gap: 30px;
+            }
+
+            .footer-grid > div:first-child {
+                grid-column: auto;
+            }
+
+            .modal-panel {
+                padding: 21px;
+            }
+
+            .modal-top h2 {
+                font-size: 29px;
+            }
+        }
+
+        @media (prefers-reduced-motion: reduce) {
+            *,
+            *::before,
+            *::after {
+                scroll-behavior: auto !important;
+                animation-duration: .01ms !important;
+                transition-duration: .01ms !important;
+            }
+        }
+    </style>
+</head>
+
+<body>
+
+<header class="header">
+    <div class="container header-inner">
+        <a class="brand" href="#">EVENT<span>.</span></a>
+
+        <nav class="nav">
+            <a href="#about">О событии</a>
+            <a href="#gallery">Галерея</a>
+            <a href="#tickets">Билеты</a>
+        </nav>
+
+        <a class="header-button" href="#tickets">Купить билет ↗</a>
+    </div>
+</header>
+
+
+<main>
+
+    <!-- HERO -->
+
+    <section class="hero">
+        <div class="hero-image"></div>
+
+        <div class="container hero-content">
+
+            <div class="hero-label">
+                <span>Официальная страница мероприятия</span>
+            </div>
+
+            <h1>
+                НАЗВАНИЕ<br>
+                <span class="accent">СОБЫТИЯ</span>
+            </h1>
+
+            <p class="hero-description">
+                Здесь будет короткое описание мероприятия.
+                Атмосфера, идея и всё, что нужно знать перед посещением.
+            </p>
+
+            <div class="hero-meta">
+
+                <div class="meta-item">
+                    <small>Дата / время</small>
+                    <strong>Указать дату</strong>
+                </div>
+
+                <div class="meta-item">
+                    <small>Площадка</small>
+                    <strong>Указать место</strong>
+                </div>
+
+                <div class="meta-item">
+                    <small>Стоимость</small>
+                    <strong>От 500 ₽</strong>
+                </div>
+
+            </div>
+
+            <div class="hero-actions">
+                <a class="button button-primary" href="#tickets">
+                    Оформить заявку <span>↗</span>
+                </a>
+
+                <a class="button button-outline" href="#gallery">
+                    Смотреть фотографии
+                </a>
+            </div>
+
+        </div>
+    </section>
+
+
+    <!-- TICKER -->
+
+    <div class="ticker">
+        <div class="ticker-track">
+            <span>ОФИЦИАЛЬНЫЕ БИЛЕТЫ</span>
+            <span class="dot">✳</span>
+            <span>ОДИН БИЛЕТ — ОДИН ПРОХОД</span>
+            <span class="dot">✳</span>
+            <span>ВХОД ПО QR-КОДУ</span>
+            <span class="dot">✳</span>
+
+            <span>ОФИЦИАЛЬНЫЕ БИЛЕТЫ</span>
+            <span class="dot">✳</span>
+            <span>ОДИН БИЛЕТ — ОДИН ПРОХОД</span>
+            <span class="dot">✳</span>
+            <span>ВХОД ПО QR-КОДУ</span>
+            <span class="dot">✳</span>
+        </div>
+    </div>
+
+
+    <!-- ABOUT -->
+
+    <section class="about" id="about">
+        <div class="container">
+
+            <div class="section-heading">
+                <div>
+                    <div class="eyebrow">01 / Информация</div>
+                    <h2>О событии</h2>
+                </div>
+
+                <div class="section-number">01 — 05</div>
+            </div>
+
+            <div class="about-grid">
+
+                <h3 class="about-title">
+                    НЕ ПРОСТО<br>
+                    <span>МЕРОПРИЯТИЕ.</span><br>
+                    ОПЫТ.
+                </h3>
+
+                <div class="about-copy">
+
+                    <p>
+                        Здесь размещается основное описание мероприятия.
+                        Расскажите, что ждёт посетителей, какова концепция
+                        события и почему стоит присоединиться.
+                    </p>
+
+                    <p>
+                        Добавьте информацию о формате, программе,
+                        особенностях площадки и правилах посещения.
+                    </p>
+
+                    <div class="about-note">
+                        Электронный билет необходимо предъявить
+                        при входе. QR-код проверяется сотрудником
+                        мероприятия.
+                    </div>
+
+                </div>
+
+            </div>
+        </div>
+    </section>
+
+
+    <!-- GALLERY -->
+
+    <section class="gallery-section" id="gallery">
+        <div class="container">
+
+            <div class="section-heading">
+                <div>
+                    <div class="eyebrow">02 / Атмосфера</div>
+                    <h2>Галерея</h2>
+                </div>
+
+                <div class="section-number">ФОТО / 001—006</div>
+            </div>
+
+            <div class="gallery-grid">
+
+                <div class="gallery-item">
+                    <img src="assets/gallery-01.jpg"
+                         alt="Фотография мероприятия 1"
+                         loading="lazy">
+                    <span class="gallery-label">01 / Атмосфера</span>
+                </div>
+
+                <div class="gallery-item">
+                    <img src="assets/gallery-02.jpg"
+                         alt="Фотография мероприятия 2"
+                         loading="lazy">
+                    <span class="gallery-label">02 / Люди</span>
+                </div>
+
+                <div class="gallery-item">
+                    <img src="assets/gallery-03.jpg"
+                         alt="Фотография мероприятия 3"
+                         loading="lazy">
+                    <span class="gallery-label">03 / Детали</span>
+                </div>
+
+                <div class="gallery-item">
+                    <img src="assets/gallery-04.jpg"
+                         alt="Фотография мероприятия 4"
+                         loading="lazy">
+                    <span class="gallery-label">04 / Пространство</span>
+                </div>
+
+                <div class="gallery-item">
+                    <img src="assets/gallery-05.jpg"
+                         alt="Фотография мероприятия 5"
+                         loading="lazy">
+                    <span class="gallery-label">05 / Момент</span>
+                </div>
+
+                <div class="gallery-item">
+                    <img src="assets/gallery-06.jpg"
+                         alt="Фотография мероприятия 6"
+                         loading="lazy">
+                    <span class="gallery-label">06 / Вечер</span>
+                </div>
+
+            </div>
+
+        </div>
+    </section>
+
+
+    <!-- TICKETS -->
+
+    <section class="tickets-section" id="tickets">
+        <div class="container">
+
+            <div class="section-heading">
+                <div>
+                    <div class="eyebrow">03 / Участие</div>
+                    <h2>Билеты</h2>
+                </div>
+
+                <div class="section-number">ДОСТУП / 500 ₽</div>
+            </div>
+
+
+            <div class="ticket-layout">
+
+                <div class="ticket-list">
+
+                    <article class="ticket">
+
+                        <div class="ticket-main">
+
+                            <div class="ticket-type">
+                                Electronic admission / 001
+                            </div>
+
+                            <h3>Входной<br>билет</h3>
+
+                            <div class="ticket-price">500 ₽</div>
+
+                            <p class="ticket-description">
+                                Электронный билет для посещения мероприятия.
+                                Уникальный QR-код выдаётся после подтверждения оплаты.
+                            </p>
+
+                            <div class="ticket-conditions">
+                                <span>Электронный формат</span>
+                                <span>Уникальный QR</span>
+                                <span>Один проход</span>
+                            </div>
+
+                        </div>
+
+                        <div class="ticket-side">
+
+                            <div class="ticket-side-label">
+                                Ticket preview
+                            </div>
+
+                            <div class="qr-preview"></div>
+
+                            <small>QR выдаётся после оплаты</small>
+
+                            <button
+                                class="ticket-action"
+                                type="button"
+                                onclick="openOrder()">
+                                Выбрать билет ↗
+                            </button>
+
+                        </div>
+
+                    </article>
+
+                </div>
+
+
+                <aside class="ticket-info">
+
+                    <div class="eyebrow">Перед покупкой</div>
+
+                    <h3>Важно знать</h3>
+
+                    <p>
+                        Оформление заявки ещё не означает, что билет
+                        приобретён. Сначала заявка поступает в систему,
+                        после чего необходимо завершить оплату.
+                    </p>
+
+                    <ul>
+                        <li>Стоимость одного билета — 500 ₽.</li>
+                        <li>Билет формируется индивидуально.</li>
+                        <li>QR-код нельзя передавать другим людям.</li>
+                        <li>Повторное предъявление билета блокируется.</li>
+                        <li>Выдача билета происходит только после подтверждения оплаты.</li>
+                    </ul>
+
+                </aside>
+
+            </div>
+        </div>
+    </section>
+
+
+    <!-- PROCESS -->
+
+    <section class="process-section">
+        <div class="container">
+
+            <div class="section-heading">
+                <div>
+                    <div class="eyebrow">04 / Порядок оформления</div>
+                    <h2>Три шага</h2>
+                </div>
+
+                <div class="section-number">01—03</div>
+            </div>
+
+            <div class="process-grid">
+
+                <div class="process-item">
+                    <div class="process-number">STEP / 01</div>
+                    <h3>Выбери билет</h3>
+                    <p>
+                        Укажи нужное количество электронных билетов
+                        и проверь итоговую сумму.
+                    </p>
+                </div>
+
+                <div class="process-item">
+                    <div class="process-number">STEP / 02</div>
+                    <h3>Оформи заявку</h3>
+                    <p>
+                        Подтверди согласие на обработку персональных
+                        данных и перейди в Telegram.
+                    </p>
+                </div>
+
+                <div class="process-item">
+                    <div class="process-number">STEP / 03</div>
+                    <h3>Получи билет</h3>
+                    <p>
+                        После подтверждения оплаты бот выдаст
+                        электронный билет с уникальным QR-кодом.
+                    </p>
+                </div>
+
+            </div>
+        </div>
+    </section>
+
+</main>
+
+
+<!-- FOOTER -->
+
+<footer class="footer">
+    <div class="container">
+
+        <div class="footer-grid">
+
+            <div>
+                <div class="footer-brand">EVENT.</div>
+                <p class="footer-copy">
+                    Официальная страница мероприятия.
+                    Информация о событии, заявках и электронных билетах.
+                </p>
+            </div>
+
+            <div>
+                <div class="footer-heading">Юридическая информация</div>
+
+                <div class="footer-links">
+                    <span>Оператор ПДн: [Указать оператора]</span>
+                    <a href="policy.html">Политика обработки персональных данных</a>
+                    <a href="policy.html#consent">Согласие на обработку ПДн</a>
+                </div>
+            </div>
+
+            <div>
+                <div class="footer-heading">Поддержка</div>
+
+                <div class="footer-links">
+                    <a href="#" id="supportLink">Telegram поддержки</a>
+                    <span>[Указать контакт поддержки]</span>
+                </div>
+            </div>
+
+        </div>
+
+        <div class="footer-bottom">
+            <span>© <span id="currentYear"></span> EVENT.</span>
+            <span>ALL RIGHTS RESERVED</span>
+            <span>INDEPENDENT EVENT PROJECT</span>
+        </div>
+
+    </div>
+</footer>
+
+
+<!-- ORDER MODAL -->
+
+<div class="modal" id="orderModal" aria-hidden="true">
+
+    <div class="modal-panel" role="dialog" aria-modal="true">
+
+        <div class="modal-top">
+            <div>
+                <div class="eyebrow">Оформление</div>
+                <h2>Твоя заявка</h2>
+            </div>
+
+            <button
+                class="modal-close"
+                type="button"
+                onclick="closeOrder()"
+                aria-label="Закрыть">
+                ×
+            </button>
+        </div>
+
+
+        <div class="quantity-control">
+            <label for="quantity">Количество билетов</label>
+
+            <input
+                id="quantity"
+                type="number"
+                min="1"
+                max="5"
+                value="1"
+                oninput="updateTotal()">
+        </div>
+
+
+        <div class="order-summary">
+
+            <div class="summary-row">
+                <span>Тип билета</span>
+                <strong>Входной</strong>
+            </div>
+
+            <div class="summary-row">
+                <span>Стоимость одного билета</span>
+                <strong>500 ₽</strong>
+            </div>
+
+            <div class="summary-row">
+                <span>Количество</span>
+                <strong id="summaryQuantity">1</strong>
+            </div>
+
+            <div class="summary-row summary-total">
+                <span>Итого</span>
+                <strong id="totalPrice">500 ₽</strong>
+            </div>
+
+        </div>
+
+
+        <label class="consent">
+
+            <input
+                type="checkbox"
+                id="personalConsent">
+
+            <span>
+                Я даю согласие на обработку персональных данных
+                в соответствии с
+                <a href="policy.html" target="_blank">
+                    политикой обработки персональных данных
+                </a>.
+                Без согласия оформление продолжить нельзя.
+            </span>
+
+        </label>
+
+
+        <button
+            class="button button-primary modal-submit"
+            type="button"
+            onclick="continueToTelegram()">
+            Продолжить в Telegram ↗
+        </button>
+
+
+        <p class="modal-note">
+            После перехода в Telegram необходимо завершить оформление
+            и оплату. Билет с QR-кодом выдаётся только после подтверждения
+            оплаты системой.
+        </p>
+
+    </div>
+
+</div>
+
+
+<!-- GALLERY LIGHTBOX -->
+
+<div class="lightbox" id="lightbox">
+    <button
+        type="button"
+        class="lightbox-close"
+        onclick="closeLightbox()"
+        aria-label="Закрыть">
+        ×
+    </button>
+
+    <img id="lightboxImage" src="" alt="Фото мероприятия">
+</div>
+
+
+<script>
+    /*
+     * НАСТРОЙКИ САЙТА.
+     *
+     * Здесь позже укажем настоящее имя Telegram-бота,
+     * название события и реальные контакты.
+     */
+
+    const EVENT_CONFIG = {
+        ticketPrice: 500,
+
+        /*
+         * ВАЖНО:
+         * Заменить на username твоего Telegram-бота,
+         * без символа @.
+         */
+        botUsername: "YOUR_BOT_USERNAME",
+
+        supportUrl: "#"
+    };
+
+
+    // Год в футере
+
+    document.getElementById("currentYear").textContent =
+        new Date().getFullYear();
+
+
+    // Модальное окно
+
+    function openOrder() {
+        const modal = document.getElementById("orderModal");
+
+        modal.classList.add("open");
+        modal.setAttribute("aria-hidden", "false");
+
+        document.body.style.overflow = "hidden";
+
+        updateTotal();
+    }
+
+
+    function closeOrder() {
+        const modal = document.getElementById("orderModal");
+
+        modal.classList.remove("open");
+        modal.setAttribute("aria-hidden", "true");
+
+        document.body.style.overflow = "";
+    }
+
+
+    // Расчёт суммы
+
+    function updateTotal() {
+        const quantityInput = document.getElementById("quantity");
+
+        let quantity = Number(quantityInput.value);
+
+        if (!Number.isFinite(quantity)) {
+            quantity = 1;
+        }
+
+        quantity = Math.min(5, Math.max(1, Math.floor(quantity)));
+
+        quantityInput.value = quantity;
+
+        const total = quantity * EVENT_CONFIG.ticketPrice;
+
+        document.getElementById("summaryQuantity").textContent =
+            quantity;
+
+        document.getElementById("totalPrice").textContent =
+            total.toLocaleString("ru-RU") + " ₽";
+    }
+
+
+    // Переход к Telegram
+
+    function continueToTelegram() {
+        const consent = document.getElementById("personalConsent");
+
+        if (!consent.checked) {
+            alert(
+                "Для продолжения необходимо согласиться " +
+                "на обработку персональных данных."
+            );
+            return;
+        }
+
+        const username = EVENT_CONFIG.botUsername.trim();
+
+        if (
+            !username ||
+            username === "YOUR_BOT_USERNAME"
+        ) {
+            alert(
+                "Нужно указать username Telegram-бота " +
+                "в настройках сайта."
+            );
+            return;
+        }
+
+        const quantity = Number(
+            document.getElementById("quantity").value
+        );
+
+        const payload = "website_ticket_" + quantity;
+
+        const url =
+            "https://t.me/" +
+            username +
+            "?start=" +
+            encodeURIComponent(payload);
+
+        window.location.href = url;
+    }
+
+
+    // Закрытие модального окна при нажатии на фон
+
+    document.getElementById("orderModal")
+        .addEventListener("click", function(event) {
+            if (event.target === this) {
+                closeOrder();
+            }
+        });
+
+
+    // Просмотр фотографий
+
+    document.querySelectorAll(".gallery-item img")
+        .forEach(function(image) {
+            image.addEventListener("click", function() {
+                const lightbox = document.getElementById("lightbox");
+                const lightboxImage = document.getElementById("lightboxImage");
+
+                lightboxImage.src = this.src;
+
+                lightbox.classList.add("open");
+                document.body.style.overflow = "hidden";
+            });
+        });
+
+
+    function closeLightbox() {
+        document.getElementById("lightbox")
+            .classList.remove("open");
+
+        document.body.style.overflow = "";
+    }
+
+
+    // Закрытие по Escape
+
+    document.addEventListener("keydown", function(event) {
+        if (event.key === "Escape") {
+            closeOrder();
+            closeLightbox();
+        }
+    });
+
+
+    // Контакт поддержки
+
+    document.getElementById("supportLink")
+        .href = EVENT_CONFIG.supportUrl;
+
+</script>
+
+</body>
+</html>

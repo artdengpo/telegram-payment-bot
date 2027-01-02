@@ -1,241 +1,812 @@
-
 <!DOCTYPE html>
 <html lang="ru">
 <head>
     <meta charset="UTF-8">
-    <meta name="viewport"
-          content="width=device-width, initial-scale=1.0">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="theme-color" content="#0D0D0D">
 
-    <title>Сканер билетов</title>
+    <title>CRIVDA CREW — Check In</title>
 
     <script src="https://telegram.org/js/telegram-web-app.js"></script>
     <script src="https://unpkg.com/html5-qrcode"></script>
 
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&family=Oswald:wght@400;500;600;700&display=swap" rel="stylesheet">
+
     <style>
+        :root {
+            --bg: #0D0D0D;
+            --surface: #171715;
+            --surface2: #22211F;
+            --stone: #C8C3B8;
+            --paper: #E8E4DA;
+            --red: #D92B2B;
+            --muted: #89857D;
+            --line: rgba(200,195,184,.22);
+            --green: #70CE9A;
+            --danger: #EF7272;
+            --heading: "Oswald", sans-serif;
+            --body: "Inter", sans-serif;
+        }
+
         * {
             box-sizing: border-box;
+            margin: 0;
+            padding: 0;
         }
 
         body {
-            margin: 0;
+            min-height: 100vh;
+            min-height: 100svh;
             padding: 20px;
-            background: #101318;
-            color: #ffffff;
-            font-family: Arial, sans-serif;
+            color: var(--stone);
+            background: var(--bg);
+            font-family: var(--body);
         }
 
-        .container {
-            max-width: 480px;
+        body::before {
+            content: "";
+            position: fixed;
+            inset: 0;
+            pointer-events: none;
+            opacity: .10;
+            z-index: 20;
+            background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 180 180' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.8' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)' opacity='.3'/%3E%3C/svg%3E");
+        }
+
+        button, input {
+            font: inherit;
+        }
+
+        button {
+            cursor: pointer;
+        }
+
+        button:disabled {
+            cursor: not-allowed;
+            opacity: .4;
+        }
+
+        .app {
+            width: min(1050px, 100%);
             margin: 0 auto;
         }
 
-        h1 {
-            font-size: 25px;
-            margin-bottom: 8px;
+        .topbar {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            gap: 15px;
+            padding: 8px 0 18px;
+            border-bottom: 1px solid var(--line);
         }
 
-        .subtitle {
-            color: #aab0bb;
-            font-size: 14px;
-            line-height: 1.5;
-            margin-bottom: 22px;
+        .logo {
+            color: var(--paper);
+            font: 700 25px var(--heading);
+            letter-spacing: .04em;
+        }
+
+        .logo span {
+            color: var(--red);
+        }
+
+        .top-label {
+            color: var(--muted);
+            font-size: 9px;
+            font-weight: 800;
+            letter-spacing: .18em;
+            text-transform: uppercase;
+        }
+
+        .session {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            padding: 8px 11px;
+            border: 1px solid var(--line);
+            color: var(--muted);
+            font-size: 9px;
+            letter-spacing: .10em;
+        }
+
+        .session-dot {
+            width: 7px;
+            height: 7px;
+            border-radius: 50%;
+            background: var(--red);
+        }
+
+        .session.verified .session-dot {
+            background: var(--green);
+        }
+
+        .intro {
+            padding: 32px 0 25px;
+        }
+
+        .eyebrow {
+            color: var(--red);
+            font-size: 10px;
+            font-weight: 800;
+            letter-spacing: .2em;
+            text-transform: uppercase;
+        }
+
+        h1 {
+            margin-top: 9px;
+            color: var(--paper);
+            font: 700 clamp(54px, 11vw, 100px)/.9 var(--heading);
+            letter-spacing: -.025em;
+        }
+
+        h1 span {
+            color: var(--red);
+        }
+
+        .intro-description {
+            margin-top: 16px;
+            color: var(--muted);
+            font-size: 12px;
+            line-height: 1.7;
+        }
+
+        .main-grid {
+            display: grid;
+            grid-template-columns: 1.35fr .65fr;
+            gap: 17px;
+            align-items: start;
+        }
+
+        .panel {
+            min-width: 0;
+            border: 1px solid var(--line);
+            background: var(--surface);
+        }
+
+        .panel-header {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 10px;
+            padding: 15px;
+            border-bottom: 1px solid var(--line);
+        }
+
+        .panel-title {
+            color: var(--paper);
+            font: 500 16px var(--heading);
+            letter-spacing: .08em;
+            text-transform: uppercase;
+        }
+
+        .panel-number {
+            color: var(--muted);
+            font: 500 12px var(--heading);
+        }
+
+        .camera-area {
+            padding: 14px;
         }
 
         #reader {
             width: 100%;
+            min-height: 280px;
             overflow: hidden;
-            border-radius: 16px;
-            background: #202630;
+            background: #080808;
+            border: 1px solid #49463F;
+            position: relative;
+        }
+
+        #reader video {
+            object-fit: cover !important;
+        }
+
+        #reader img {
+            display: none !important;
+        }
+
+        #reader__dashboard_section_csr span {
+            color: var(--stone) !important;
+        }
+
+        #reader__dashboard_section_swaplink {
+            color: var(--stone) !important;
+        }
+
+        #reader__dashboard button,
+        #reader__dashboard select {
+            background: var(--surface2) !important;
+            color: var(--paper) !important;
+            border: 1px solid var(--line) !important;
+            padding: 10px !important;
+            margin: 5px !important;
+        }
+
+        .scan-frame {
+            display: none;
+            position: absolute;
+            pointer-events: none;
+            z-index: 5;
+            inset: 13% 17%;
+            border: 2px solid var(--red);
+        }
+
+        .scan-frame::before,
+        .scan-frame::after {
+            content: "";
+            position: absolute;
+            width: 20px;
+            height: 20px;
+            border-color: var(--paper);
+        }
+
+        .scan-frame::before {
+            top: -2px;
+            left: -2px;
+            border-top: 3px solid;
+            border-left: 3px solid;
+        }
+
+        .scan-frame::after {
+            right: -2px;
+            bottom: -2px;
+            border-right: 3px solid;
+            border-bottom: 3px solid;
+        }
+
+        .scan-line {
+            position: absolute;
+            left: 0;
+            right: 0;
+            top: 50%;
+            height: 1px;
+            background: var(--red);
+            box-shadow: 0 0 10px var(--red);
+            animation: scan 2.3s ease-in-out infinite alternate;
+        }
+
+        @keyframes scan {
+            from { transform: translateY(-45px); }
+            to { transform: translateY(45px); }
+        }
+
+        .camera-controls {
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            gap: 9px;
+            margin-top: 13px;
+        }
+
+        .button {
+            min-height: 48px;
+            padding: 12px;
+            border: 1px solid transparent;
+            font-size: 10px;
+            font-weight: 800;
+            letter-spacing: .12em;
+            text-transform: uppercase;
+        }
+
+        .button-primary {
+            color: white;
+            background: var(--red);
+        }
+
+        .button-primary:hover:not(:disabled) {
+            background: #AF2020;
+        }
+
+        .button-secondary {
+            color: var(--stone);
+            background: var(--surface2);
+            border-color: var(--line);
         }
 
         .status {
-            margin-top: 18px;
-            padding: 16px;
-            border-radius: 12px;
-            background: #202630;
-            line-height: 1.5;
-            text-align: center;
+            margin-top: 12px;
+            padding: 15px;
+            color: var(--muted);
+            border: 1px solid var(--line);
+            background: #111110;
+            font-size: 12px;
+            line-height: 1.6;
         }
 
         .status.success {
-            background: #123b2b;
-            color: #83f0b3;
+            color: var(--green);
+            border-color: rgba(112,206,154,.4);
+            background: #12231A;
         }
 
         .status.error {
-            background: #481e24;
-            color: #ff9ba5;
+            color: var(--danger);
+            border-color: rgba(239,114,114,.4);
+            background: #281414;
         }
 
-        .status.waiting {
-            color: #d3d8e0;
+        .status.warning {
+            color: #E8BD75;
+            border-color: rgba(232,189,117,.4);
+            background: #241F14;
         }
 
-        button {
-            width: 100%;
-            border: none;
-            border-radius: 12px;
-            padding: 15px;
+        .result {
+            display: none;
+            margin-top: 13px;
+            padding: 18px;
+            border: 1px solid var(--line);
+            background: #111110;
+        }
+
+        .result.visible {
+            display: block;
+        }
+
+        .result.success {
+            border-color: rgba(112,206,154,.6);
+            background: #12231A;
+        }
+
+        .result.error {
+            border-color: rgba(239,114,114,.5);
+            background: #281414;
+        }
+
+        .result-label {
+            font-size: 9px;
+            font-weight: 800;
+            letter-spacing: .2em;
+        }
+
+        .result h2 {
+            margin-top: 9px;
+            color: var(--paper);
+            font: 600 30px/.95 var(--heading);
+            text-transform: uppercase;
+        }
+
+        .result-message {
             margin-top: 12px;
-            background: #2879e8;
-            color: white;
-            font-size: 16px;
-            font-weight: bold;
-            cursor: pointer;
-        }
-
-        button.secondary {
-            background: #303946;
-        }
-
-        button:disabled {
-            opacity: 0.5;
-        }
-
-        .manual {
-            margin-top: 25px;
-            padding-top: 20px;
-            border-top: 1px solid #303946;
-        }
-
-        input {
-            width: 100%;
-            padding: 15px;
-            border: 1px solid #424c5b;
-            border-radius: 12px;
-            background: #202630;
-            color: white;
-            font-size: 16px;
-            margin-top: 10px;
-            outline: none;
-        }
-
-        .small {
-            margin-top: 18px;
-            color: #858e9b;
+            color: var(--stone);
             font-size: 12px;
-            text-align: center;
+            line-height: 1.8;
+            white-space: pre-line;
+        }
+
+        .side-panel {
+            padding: 18px;
+        }
+
+        .side-title {
+            color: var(--paper);
+            font: 500 19px var(--heading);
+            letter-spacing: .08em;
+            text-transform: uppercase;
+        }
+
+        .side-description {
+            margin-top: 9px;
+            color: var(--muted);
+            font-size: 11px;
+            line-height: 1.8;
+        }
+
+        .divider {
+            height: 1px;
+            margin: 22px 0;
+            background: var(--line);
+        }
+
+        .input-label {
+            display: block;
+            margin-bottom: 9px;
+            color: var(--stone);
+            font-size: 10px;
+            font-weight: 800;
+            letter-spacing: .12em;
+            text-transform: uppercase;
+        }
+
+        .code-input {
+            width: 100%;
+            min-height: 50px;
+            padding: 12px;
+            border: 1px solid #555149;
+            outline: none;
+            background: #0D0D0D;
+            color: var(--paper);
+            font: 500 17px var(--heading);
+            letter-spacing: .07em;
+        }
+
+        .code-input:focus {
+            border-color: var(--red);
+        }
+
+        .manual-button {
+            width: 100%;
+            margin-top: 11px;
+        }
+
+        .info-list {
+            display: grid;
+            gap: 14px;
+            margin-top: 17px;
+        }
+
+        .info-item {
+            display: flex;
+            gap: 11px;
+            color: var(--muted);
+            font-size: 10px;
+            line-height: 1.7;
+        }
+
+        .info-item span {
+            color: var(--red);
+        }
+
+        .footer {
+            display: flex;
+            flex-wrap: wrap;
+            justify-content: space-between;
+            gap: 10px;
+            padding-top: 22px;
+            margin-top: 25px;
+            border-top: 1px solid var(--line);
+            color: #77736D;
+            font-size: 9px;
+            letter-spacing: .1em;
+        }
+
+        .footer strong {
+            color: var(--stone);
+        }
+
+        @media (max-width: 720px) {
+            body {
+                padding: 15px;
+            }
+
+            .main-grid {
+                grid-template-columns: 1fr;
+            }
+
+            #reader {
+                min-height: 250px;
+            }
+
+            .intro {
+                padding-top: 27px;
+            }
+
+            .side-panel {
+                padding: 16px;
+            }
+
+            .top-label {
+                display: none;
+            }
+        }
+
+        @media (max-width: 380px) {
+            .camera-controls {
+                grid-template-columns: 1fr;
+            }
+
+            .session {
+                font-size: 8px;
+            }
         }
     </style>
 </head>
 
 <body>
-<div class="container">
+<div class="app">
 
-    <h1>🎟 Проверка билетов</h1>
-
-    <div class="subtitle">
-        Наведите камеру на QR-код электронного билета.
-        Проверка произойдёт автоматически.
-    </div>
-
-    <div id="reader"></div>
-
-    <div id="status" class="status waiting">
-        Камера ещё не запущена.
-    </div>
-
-    <button id="startButton" onclick="startScanner()">
-        📷 Включить камеру
-    </button>
-
-    <button id="stopButton"
-            class="secondary"
-            onclick="stopScanner()"
-            disabled>
-        Остановить камеру
-    </button>
-
-    <div class="manual">
-        <h3>⌨️ Ручной ввод</h3>
-
-        <div class="subtitle">
-            Если камера не смогла распознать QR-код,
-            введите номер билета вручную.
+    <header class="topbar">
+        <div>
+            <div class="logo">CRIVDA <span>CREW.</span></div>
+            <div class="top-label">EVENT ACCESS SYSTEM</div>
         </div>
 
-        <input
-            id="manualCode"
-            type="text"
-            placeholder="TKT-XXXXXXXXXX"
-            maxlength="14"
-            autocomplete="off"
-        >
+        <div class="session" id="sessionIndicator">
+            <span class="session-dot"></span>
+            <span id="sessionText">ПРОВЕРКА TELEGRAM</span>
+        </div>
+    </header>
 
-        <button onclick="checkManualCode()">
-            Проверить билет
-        </button>
-    </div>
+    <section class="intro">
+        <div class="eyebrow">01 / Entry control</div>
+        <h1>CHECK <span>/ IN</span></h1>
+        <p class="intro-description">
+            СИСТЕМА ПРОВЕРКИ ЭЛЕКТРОННЫХ БИЛЕТОВ.<br>
+            ОДИН QR-КОД — ОДИН ЗАРЕГИСТРИРОВАННЫЙ ПРОХОД.
+        </p>
+    </section>
 
-    <div class="small">
-        Система проверки электронных билетов
-    </div>
+    <main class="main-grid">
+
+        <section class="panel">
+            <div class="panel-header">
+                <div class="panel-title">QR scanner</div>
+                <div class="panel-number">CAM / 001</div>
+            </div>
+
+            <div class="camera-area">
+
+                <div id="reader">
+                    <div class="scan-frame" id="scanFrame">
+                        <div class="scan-line"></div>
+                    </div>
+                </div>
+
+                <div class="camera-controls">
+                    <button class="button button-primary"
+                            id="startButton"
+                            type="button"
+                            onclick="startScanner()">
+                        ВКЛЮЧИТЬ КАМЕРУ
+                    </button>
+
+                    <button class="button button-secondary"
+                            id="stopButton"
+                            type="button"
+                            onclick="stopScanner()"
+                            disabled>
+                        ОСТАНОВИТЬ
+                    </button>
+                </div>
+
+                <div class="status" id="statusBox" aria-live="polite">
+                    Подготовка системы проверки...
+                </div>
+
+                <div class="result" id="resultBox" aria-live="polite">
+                    <div class="result-label" id="resultLabel">CHECK RESULT</div>
+                    <h2 id="resultTitle"></h2>
+                    <div class="result-message" id="resultMessage"></div>
+                </div>
+
+            </div>
+        </section>
+
+        <aside class="panel side-panel">
+
+            <div class="eyebrow">02 / Alternative</div>
+            <h2 class="side-title">Manual entry</h2>
+
+            <p class="side-description">
+                Если QR-код повреждён или камера не может
+                его распознать, введите код билета вручную.
+            </p>
+
+            <div class="divider"></div>
+
+            <label class="input-label" for="manualCode">
+                Ticket identification code
+            </label>
+
+            <input
+                class="code-input"
+                id="manualCode"
+                type="text"
+                maxlength="14"
+                placeholder="TKT-XXXXXXXXXX"
+                autocomplete="off"
+                autocapitalize="characters">
+
+            <button
+                class="button button-primary manual-button"
+                id="manualButton"
+                type="button"
+                onclick="checkManualCode()">
+                ПРОВЕРИТЬ БИЛЕТ ↗
+            </button>
+
+            <div class="divider"></div>
+
+            <div class="eyebrow">03 / Protocol</div>
+            <h2 class="side-title">Entry rules</h2>
+
+            <div class="info-list">
+                <div class="info-item">
+                    <span>01 /</span>
+                    Билет должен быть оплачен и выпущен системой.
+                </div>
+
+                <div class="info-item">
+                    <span>02 /</span>
+                    Первый успешный проход регистрируется в базе.
+                </div>
+
+                <div class="info-item">
+                    <span>03 /</span>
+                    Повторное предъявление не допускается.
+                </div>
+
+                <div class="info-item">
+                    <span>04 /</span>
+                    При сомнениях не пропускайте посетителя без проверки.
+                </div>
+            </div>
+
+        </aside>
+
+    </main>
+
+    <footer class="footer">
+        <span><strong>CRIVDA CREW</strong> / ACCESS TERMINAL</span>
+        <span>ONE TICKET / ONE ENTRY</span>
+        <span>SECURE CHECK-IN SYSTEM</span>
+    </footer>
 
 </div>
 
 <script>
-    const telegram = window.Telegram.WebApp;
+    const telegram = window.Telegram?.WebApp || null;
+    const initData = telegram?.initData || "";
 
-    telegram.ready();
-    telegram.expand();
+    if (telegram) {
+        telegram.ready();
+        telegram.expand();
+    }
 
     let scanner = null;
-    let checking = false;
+    let isStarting = false;
+    let isScanning = false;
+    let isChecking = false;
 
-    const statusBox = document.getElementById("status");
+    const statusBox = document.getElementById("statusBox");
+    const resultBox = document.getElementById("resultBox");
+    const resultTitle = document.getElementById("resultTitle");
+    const resultMessage = document.getElementById("resultMessage");
+    const resultLabel = document.getElementById("resultLabel");
+
     const startButton = document.getElementById("startButton");
     const stopButton = document.getElementById("stopButton");
+    const manualButton = document.getElementById("manualButton");
+    const manualInput = document.getElementById("manualCode");
+    const scanFrame = document.getElementById("scanFrame");
 
-    function showStatus(message, type = "waiting") {
+    function setStatus(message, type = "") {
         statusBox.textContent = message;
-        statusBox.className = "status " + type;
+        statusBox.className = "status" + (type ? " " + type : "");
+    }
+
+    function setResult(title, message, type) {
+        resultBox.className = "result visible " + type;
+        resultTitle.textContent = title;
+        resultMessage.textContent = message;
+        resultLabel.textContent =
+            type === "success" ? "ACCESS APPROVED" : "ACCESS DENIED";
+    }
+
+    function clearResult() {
+        resultBox.className = "result";
+        resultTitle.textContent = "";
+        resultMessage.textContent = "";
+    }
+
+    function setSessionState() {
+        const indicator = document.getElementById("sessionIndicator");
+        const text = document.getElementById("sessionText");
+
+        if (initData) {
+            indicator.classList.add("verified");
+            text.textContent = "TELEGRAM SESSION";
+            setStatus("Telegram передал данные сессии. Система готова.");
+            startButton.disabled = false;
+            manualButton.disabled = false;
+        } else {
+            text.textContent = "NO TELEGRAM SESSION";
+            setStatus(
+                "Откройте сканер через кнопку Telegram-бота. " +
+                "Прямая ссылка не предоставляет данные авторизации.",
+                "error"
+            );
+            startButton.disabled = true;
+            manualButton.disabled = true;
+        }
     }
 
     async function startScanner() {
-        if (scanner) {
+        if (!initData) {
+            setStatus(
+                "Откройте сканер через Telegram-бота.",
+                "error"
+            );
             return;
         }
 
-        try {
-            scanner = new Html5Qrcode("reader");
+        if (scanner || isStarting || isChecking) {
+            return;
+        }
 
-            showStatus("Запрашиваем доступ к камере...");
+        if (!window.Html5Qrcode) {
+            setStatus(
+                "Не удалось загрузить библиотеку камеры. " +
+                "Проверьте подключение к интернету.",
+                "error"
+            );
+            return;
+        }
+
+        isStarting = true;
+        clearResult();
+
+        startButton.disabled = true;
+        setStatus("Запрашиваем доступ к задней камере...");
+
+        try {
+            scanner = new Html5Qrcode("reader", {
+                formatsToSupport: [
+                    Html5QrcodeSupportedFormats.QR_CODE
+                ],
+                verbose: false
+            });
 
             await scanner.start(
                 { facingMode: "environment" },
                 {
-                    fps: 10,
-                    qrbox: {
-                        width: 250,
-                        height: 250
-                    }
+                    fps: 12,
+                    qrbox: function(viewWidth, viewHeight) {
+                        const size = Math.floor(
+                            Math.min(viewWidth, viewHeight) * 0.72
+                        );
+
+                        return {
+                            width: Math.min(size, 280),
+                            height: Math.min(size, 280)
+                        };
+                    },
+                    aspectRatio: 1
                 },
-                async (decodedText) => {
-                    if (checking) {
+                async function(decodedText) {
+                    if (isChecking) {
                         return;
                     }
 
-                    checking = true;
-
                     await stopScanner();
-
                     await checkTicket(decodedText);
                 },
-                () => {}
+                function() {}
             );
 
-            startButton.disabled = true;
-            stopButton.disabled = false;
+            isScanning = true;
+            scanFrame.style.display = "block";
 
-            showStatus("Камера работает. Наведите её на QR-код.");
+            stopButton.disabled = false;
+            setStatus(
+                "КАМЕРА АКТИВНА. НАВЕДИТЕ ЕЁ НА QR-КОД БИЛЕТА.",
+                "success"
+            );
 
         } catch (error) {
-            scanner = null;
+            console.error("Camera error:", error);
 
-            showStatus(
-                "Не удалось открыть камеру. Проверьте разрешение на использование камеры.",
+            if (scanner) {
+                try {
+                    await scanner.clear();
+                } catch (_) {}
+            }
+
+            scanner = null;
+            isScanning = false;
+
+            setStatus(
+                "Не удалось включить камеру. Разрешите доступ " +
+                "к камере и проверьте, что другая программа её не использует.",
                 "error"
             );
+
+            startButton.disabled = false;
+            stopButton.disabled = true;
+
+        } finally {
+            isStarting = false;
         }
     }
 
@@ -252,82 +823,144 @@
             await scanner.clear();
 
         } catch (error) {
-            console.error("Ошибка остановки камеры");
+            console.warn("Scanner stop:", error);
         }
 
         scanner = null;
+        isScanning = false;
 
-        startButton.disabled = false;
+        scanFrame.style.display = "none";
+
+        startButton.disabled = !initData || isChecking;
         stopButton.disabled = true;
     }
 
     async function checkManualCode() {
-        const code = document
-            .getElementById("manualCode")
-            .value
+        if (isChecking) {
+            return;
+        }
+
+        const code = manualInput.value
             .trim()
             .toUpperCase();
+
+        if (!code) {
+            setStatus("Сначала введите код билета.", "error");
+            manualInput.focus();
+            return;
+        }
 
         await stopScanner();
         await checkTicket(code);
     }
 
     async function checkTicket(code) {
-        if (checking && !code) {
+        if (isChecking) {
             return;
         }
 
-        checking = true;
+        if (!initData) {
+            setStatus(
+                "Нет данных авторизации Telegram. " +
+                "Откройте сканер через бота.",
+                "error"
+            );
+            return;
+        }
 
-        showStatus("Проверяем билет...");
+        isChecking = true;
+        startButton.disabled = true;
+        stopButton.disabled = true;
+        manualButton.disabled = true;
+
+        clearResult();
+
+        setStatus("ПРОВЕРЯЕМ БИЛЕТ В БАЗЕ ДАННЫХ...");
 
         try {
             const response = await fetch("/api/checkin", {
                 method: "POST",
-
                 headers: {
                     "Content-Type": "application/json"
                 },
-
                 body: JSON.stringify({
                     code: code,
-                    init_data: telegram.initData
+                    init_data: initData
                 })
             });
 
             const result = await response.json();
 
-            if (!response.ok) {
-                throw new Error(
-                    result.message || "Ошибка проверки"
-                );
-            }
-
             if (result.status === "valid") {
-                showStatus(
-                    "✅ БИЛЕТ ДЕЙСТВИТЕЛЕН\n\n" +
-                    result.name +
-                    "\n\nПервый проход зарегистрирован.",
+                setResult(
+                    "БИЛЕТ ДЕЙСТВИТЕЛЕН",
+                    "Участник: " + result.name +
+                    "\n\nПервый проход зарегистрирован.\n" +
+                    "Посетителя можно пропустить.",
+                    "success"
+                );
+
+                setStatus(
+                    "ПРОВЕРКА ЗАВЕРШЕНА / ACCESS APPROVED",
                     "success"
                 );
 
             } else {
-                showStatus(
-                    result.message || "⛔ Билет не прошёл проверку.",
+                const message = result.message ||
+                    "Билет не прошёл проверку.";
+
+                setResult(
+                    "В ПРОПУСКЕ ОТКАЗАНО",
+                    message + "\n\nНе пропускайте посетителя.",
+                    "error"
+                );
+
+                setStatus(
+                    "ПРОВЕРКА ЗАВЕРШЕНА / ACCESS DENIED",
                     "error"
                 );
             }
 
         } catch (error) {
-            showStatus(
-                error.message || "Не удалось связаться с сервером.",
+            console.error("Check-in error:", error);
+
+            setResult(
+                "ОШИБКА СВЯЗИ",
+                "Не удалось связаться с сервером. " +
+                "Проверьте интернет и повторите попытку.",
+                "error"
+            );
+
+            setStatus(
+                "СЕРВЕР НЕДОСТУПЕН",
                 "error"
             );
 
         } finally {
-            checking = false;
+            isChecking = false;
+            startButton.disabled = !initData;
+            stopButton.disabled = true;
+            manualButton.disabled = !initData;
         }
     }
+
+    manualInput.addEventListener("keydown", function(event) {
+        if (event.key === "Enter") {
+            checkManualCode();
+        }
+    });
+
+    manualInput.addEventListener("input", function() {
+        this.value = this.value.toUpperCase();
+    });
+
+    window.addEventListener("pagehide", function() {
+        if (scanner && scanner.isScanning) {
+            scanner.stop().catch(() => {});
+        }
+    });
+
+    setSessionState();
 </script>
 
 </body>

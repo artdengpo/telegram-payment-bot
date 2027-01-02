@@ -1,5 +1,4 @@
-
-"""HTTPS-веб-сервер для проверки билетов через Telegram Mini App."""
+"""Веб-сервер публичного сайта и закрытого сканера билетов."""
 
 import hashlib
 import hmac
@@ -31,13 +30,17 @@ from app.ticket_checkin import _redeem_ticket
 logger = logging.getLogger(__name__)
 
 BASE_DIR = Path(__file__).resolve().parent.parent
-SCANNER_FILE = BASE_DIR / "web" / "scanner.html"
+WEB_DIR = BASE_DIR / "web"
+
+PUBLIC_FILE = WEB_DIR / "index.html"
+SCANNER_FILE = WEB_DIR / "scanner.html"
+ASSETS_DIR = WEB_DIR / "assets"
 
 TICKET_CODE_RE = re.compile(r"^TKT-[A-F0-9]{10}$")
 
 
 class ScannerAdminFilter(BaseFilter):
-    """Разрешает запуск сканера только администратору в личном чате."""
+    """Разрешает запуск сканера только администраторам."""
 
     async def __call__(
         self,
@@ -55,17 +58,19 @@ def validate_telegram_init_data(
     init_data: str,
     bot_token: str,
 ) -> int | None:
-    """Проверяет подпись Telegram Web App и возвращает ID пользователя."""
+    """Проверяет подпись Telegram Mini App."""
 
     if not init_data or len(init_data) > 10_000:
         return None
 
     try:
-        values = dict(parse_qsl(
-            init_data,
-            keep_blank_values=True,
-            strict_parsing=True,
-        ))
+        values = dict(
+            parse_qsl(
+                init_data,
+                keep_blank_values=True,
+                strict_parsing=True,
+            )
+        )
 
         received_hash = values.pop("hash", None)
 
@@ -101,6 +106,10 @@ def validate_telegram_init_data(
             return None
 
         user_data = json.loads(values.get("user", "{}"))
+
+        if not isinstance(user_data, dict):
+            return None
+
         user_id = user_data.get("id")
 
         if isinstance(user_id, bool) or not isinstance(user_id, int):
@@ -113,28 +122,26 @@ def validate_telegram_init_data(
 
 
 def create_scanner_router() -> Router:
-    """Создаёт команду запуска сканера."""
+    """Создаёт дополнительную команду открытия сканера."""
 
     router = Router(name="scanner_menu")
-
     router.message.filter(ScannerAdminFilter())
 
-    @router.message(Command("checkin"))
-    async def open_scanner(
-        message: Message,
-    ) -> None:
-        scanner_url = os.getenv(
+    @router.message(Command("open_scanner"))
+    async def open_scanner(message: Message) -> None:
+        base_url = os.getenv(
             "SCANNER_PUBLIC_URL",
             "",
-        ).strip()
+        ).strip().rstrip("/")
 
-        if not scanner_url.startswith("https://"):
+        if not base_url.startswith("https://"):
             await message.answer(
-                "⚠️ Ссылка на сканер пока не настроена.\n\n"
-                "Сначала нужно запустить HTTPS-туннель "
-                "и добавить его адрес в .env."
+                "⚠️ Публичный адрес сканера не настроен.\n\n"
+                "Проверьте SCANNER_PUBLIC_URL в файле .env."
             )
             return
+
+        scanner_url = f"{base_url}/scanner"
 
         keyboard = InlineKeyboardMarkup(
             inline_keyboard=[
@@ -149,11 +156,7 @@ def create_scanner_router() -> Router:
 
         await message.answer(
             "🎟 <b>Проверка билетов</b>\n\n"
-            "Нажмите кнопку ниже, чтобы открыть камеру.\n"
-            "Наведите её на QR-код билета — проверка "
-            "произойдёт автоматически.\n\n"
-            "Если камера не распознает код, его можно "
-            "ввести вручную.",
+            "Откройте сканер кнопкой ниже.",
             reply_markup=keyboard,
             parse_mode="HTML",
         )
@@ -165,23 +168,69 @@ def create_scanner_app(
     settings: Settings,
     db: Database,
 ) -> web.Application:
-    """Создаёт HTTP-приложение сканера."""
+    """Создаёт приложение публичного сайта и сканера."""
 
     app = web.Application(
         client_max_size=16 * 1024,
     )
 
-    async def scanner_page(request: web.Request) -> web.StreamResponse:
+    # -----------------------------------------------------
+    # ПУБЛИЧНЫЙ САЙТ
+    # -----------------------------------------------------
+
+    async def public_page(
+        request: web.Request,
+    ) -> web.StreamResponse:
+        if not PUBLIC_FILE.is_file():
+            logger.error(
+                "Главная страница не найдена: %s",
+                PUBLIC_FILE,
+            )
+
+            raise web.HTTPNotFound(
+                text="Главная страница сайта не найдена."
+            )
+
+        return web.FileResponse(PUBLIC_FILE)
+
+    # -----------------------------------------------------
+    # ЗАКРЫТЫЙ СКАНЕР
+    # -----------------------------------------------------
+
+    async def scanner_page(
+        request: web.Request,
+    ) -> web.StreamResponse:
         if not SCANNER_FILE.is_file():
+            logger.error(
+                "Файл сканера не найден: %s",
+                SCANNER_FILE,
+            )
+
             raise web.HTTPNotFound(
                 text="Файл сканера не найден."
             )
 
         return web.FileResponse(SCANNER_FILE)
 
-    async def checkin_api(request: web.Request) -> web.Response:
+    # -----------------------------------------------------
+    # ИКОНКА САЙТА
+    # -----------------------------------------------------
+
+    async def favicon(
+        request: web.Request,
+    ) -> web.Response:
+        return web.Response(status=204)
+
+    # -----------------------------------------------------
+    # API ПРОВЕРКИ БИЛЕТОВ
+    # -----------------------------------------------------
+
+    async def checkin_api(
+        request: web.Request,
+    ) -> web.Response:
         try:
             payload = await request.json()
+
         except (json.JSONDecodeError, ValueError):
             return web.json_response(
                 {
@@ -200,16 +249,41 @@ def create_scanner_app(
                 status=400,
             )
 
-        code = str(payload.get("code", "")).strip().upper()
+        code = str(
+            payload.get("code", "")
+        ).strip().upper()
+
         init_data = payload.get("init_data", "")
 
         if not isinstance(init_data, str):
+            logger.warning(
+                "Mini App: init_data имеет неправильный тип."
+            )
+
             return web.json_response(
                 {
                     "status": "error",
-                    "message": "Не удалось подтвердить администратора.",
+                    "message": (
+                        "Не удалось получить данные авторизации Telegram."
+                    ),
                 },
-                status=401,
+                status=403,
+            )
+
+        if not init_data:
+            logger.warning(
+                "Mini App: получен пустой initData."
+            )
+
+            return web.json_response(
+                {
+                    "status": "error",
+                    "message": (
+                        "Telegram не передал данные авторизации. "
+                        "Откройте сканер через кнопку в боте."
+                    ),
+                },
+                status=403,
             )
 
         admin_id = validate_telegram_init_data(
@@ -217,11 +291,38 @@ def create_scanner_app(
             settings.bot_token,
         )
 
-        if admin_id is None or admin_id not in settings.admin_ids:
+        if admin_id is None:
+            logger.warning(
+                "Mini App: проверка подписи initData не пройдена. "
+                "Длина данных: %s символов.",
+                len(init_data),
+            )
+
             return web.json_response(
                 {
                     "status": "error",
-                    "message": "Доступ запрещён. Откройте сканер через Telegram.",
+                    "message": (
+                        "Не удалось подтвердить подпись Telegram. "
+                        "Закройте сканер и откройте его заново."
+                    ),
+                },
+                status=403,
+            )
+
+        if admin_id not in settings.admin_ids:
+            logger.warning(
+                "Mini App: пользователь ID %s "
+                "не является главным администратором.",
+                admin_id,
+            )
+
+            return web.json_response(
+                {
+                    "status": "error",
+                    "message": (
+                        "У вашего аккаунта нет прав "
+                        "на проверку билетов."
+                    ),
                 },
                 status=403,
             )
@@ -244,6 +345,7 @@ def create_scanner_app(
                 code,
                 admin_id,
             )
+
         except Exception as error:
             logger.error(
                 "Ошибка веб-проверки билета: %s",
@@ -253,7 +355,9 @@ def create_scanner_app(
             return web.json_response(
                 {
                     "status": "error",
-                    "message": "Ошибка базы данных. Повторите попытку.",
+                    "message": (
+                        "Ошибка базы данных. Повторите попытку."
+                    ),
                 },
                 status=500,
             )
@@ -293,7 +397,10 @@ def create_scanner_app(
         if status == "not_paid":
             return web.json_response({
                 "status": "error",
-                "message": "⛔ Оплата не подтверждена. Проход запрещён.",
+                "message": (
+                    "⛔ Оплата не подтверждена. "
+                    "Проход запрещён."
+                ),
             })
 
         if status == "not_issued":
@@ -308,8 +415,43 @@ def create_scanner_app(
             "message": "Билет действителен.",
         })
 
-    app.router.add_get("/", scanner_page)
-    app.router.add_post("/api/checkin", checkin_api)
+    # -----------------------------------------------------
+    # РЕГИСТРАЦИЯ МАРШРУТОВ
+    # -----------------------------------------------------
+
+    app.router.add_get("/", public_page)
+
+    app.router.add_get(
+        "/scanner",
+        scanner_page,
+    )
+
+    app.router.add_get(
+        "/scanner/",
+        scanner_page,
+    )
+
+    app.router.add_get(
+        "/favicon.ico",
+        favicon,
+    )
+
+    if ASSETS_DIR.is_dir():
+        app.router.add_static(
+            "/assets/",
+            path=ASSETS_DIR,
+            show_index=False,
+        )
+    else:
+        logger.warning(
+            "Папка фотографий не найдена: %s",
+            ASSETS_DIR,
+        )
+
+    app.router.add_post(
+        "/api/checkin",
+        checkin_api,
+    )
 
     return app
 
@@ -318,12 +460,16 @@ async def start_scanner_server(
     settings: Settings,
     db: Database,
 ) -> tuple[web.AppRunner, web.TCPSite]:
-    """Запускает HTTP-сервер сканера."""
+    """Запускает HTTP-сервер сайта и сканера."""
 
-    port_raw = os.getenv("SCANNER_PORT", "8080")
+    port_raw = os.getenv(
+        "SCANNER_PORT",
+        "8080",
+    )
 
     try:
         port = int(port_raw)
+
     except ValueError:
         raise RuntimeError(
             "SCANNER_PORT должен быть числом"
@@ -340,6 +486,7 @@ async def start_scanner_server(
     )
 
     runner = web.AppRunner(app)
+
     await runner.setup()
 
     site = web.TCPSite(
@@ -351,7 +498,17 @@ async def start_scanner_server(
     await site.start()
 
     logger.info(
-        "Сервер сканера запущен на порту %s",
+        "Веб-сервер запущен на порту %s",
+        port,
+    )
+
+    logger.info(
+        "Публичная страница: http://127.0.0.1:%s/",
+        port,
+    )
+
+    logger.info(
+        "Сканер билетов: http://127.0.0.1:%s/scanner",
         port,
     )
 
