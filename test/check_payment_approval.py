@@ -1,7 +1,7 @@
 """Регрессионные проверки атомарного подтверждения платежей.
 
 Запуск из корня проекта:
-    python test/check_payment_approval.py
+    python -m test.check_payment_approval
 """
 
 import asyncio
