@@ -570,6 +570,19 @@ class Database:
                     (tg_id,),
                 )
 
+                # Справочник Telegram-профилей не связан внешним ключом
+                # с users. Удаляем запись обычного покупателя, но сохраняем
+                # профиль сотрудника, если он нужен для управления доступом.
+                await _execute(
+                    connection,
+                    "DELETE FROM telegram_users "
+                    "WHERE tg_id = ? "
+                    "AND NOT EXISTS ("
+                    "SELECT 1 FROM staff WHERE staff.tg_id = ?"
+                    ")",
+                    (tg_id, tg_id),
+                )
+
                 await connection.commit()
 
             except Exception:
