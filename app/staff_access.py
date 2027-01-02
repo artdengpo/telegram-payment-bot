@@ -5,10 +5,16 @@ from datetime import datetime, timedelta, timezone
 from typing import Any, Awaitable, Callable
 
 from aiogram import BaseMiddleware
-from aiogram.types import TelegramObject
+from aiogram.types import CallbackQuery, Message, TelegramObject
 
 from app.config import Settings
 from app.database import Database
+from app.keyboards import (
+    CALLBACK_CONSENT_NO,
+    CALLBACK_CONSENT_YES,
+    CALLBACK_DELETE_NO,
+    CALLBACK_DELETE_YES,
+)
 
 
 USERNAME_PATTERN = re.compile(r"^[A-Za-z0-9_]{5,32}$")
@@ -50,6 +56,71 @@ async def ensure_staff_table(db: Database) -> None:
         )
 
         await db.conn.commit()
+
+
+class ConsentVersionMiddleware(BaseMiddleware):
+    """Блокирует пользовательские действия до принятия новой версии согласия."""
+
+    async def __call__(
+        self,
+        handler: Callable[
+            [TelegramObject, dict[str, Any]],
+            Awaitable[Any],
+        ],
+        event: TelegramObject,
+        data: dict[str, Any],
+    ) -> Any:
+        db = data.get("db")
+        settings = data.get("settings")
+        user = getattr(event, "from_user", None)
+
+        if db is None or settings is None or user is None:
+            return await handler(event, data)
+
+        # Сотрудники используют отдельный рабочий контур доступа.
+        if await has_checkin_access(db, int(user.id), settings):
+            return await handler(event, data)
+
+        profile = await db.get_user(int(user.id))
+        if (
+            profile is None
+            or profile.get("consent_version") == settings.consent_version
+        ):
+            return await handler(event, data)
+
+        allowed = False
+
+        if isinstance(event, Message):
+            text = (event.text or "").strip()
+            command = text.split(maxsplit=1)[0].split("@", 1)[0] if text else ""
+            allowed = command in {"/start", "/delete", "/cancel"}
+
+        elif isinstance(event, CallbackQuery):
+            allowed = event.data in {
+                CALLBACK_CONSENT_YES,
+                CALLBACK_CONSENT_NO,
+                CALLBACK_DELETE_YES,
+                CALLBACK_DELETE_NO,
+            }
+
+        if allowed:
+            return await handler(event, data)
+
+        notice = (
+            "Политика обработки персональных данных обновилась. "
+            "Отправьте /start и примите новую версию, чтобы продолжить. "
+            "Для удаления данных используйте /delete."
+        )
+
+        if isinstance(event, CallbackQuery):
+            await event.answer(
+                "Сначала отправьте /start и примите новую версию согласия.",
+                show_alert=True,
+            )
+        elif isinstance(event, Message):
+            await event.answer(notice)
+
+        return None
 
 
 async def remember_telegram_user(
@@ -437,7 +508,13 @@ class TelegramUserRegistryMiddleware(BaseMiddleware):
         if db is not None and user is not None:
             try:
                 settings = data.get("settings")
-                is_registered = await db.has_user(int(user.id))
+                profile = await db.get_user(int(user.id))
+                is_registered = (
+                    profile is not None
+                    and settings is not None
+                    and profile.get("consent_version")
+                    == settings.consent_version
+                )
                 is_staff = (
                     settings is not None
                     and await has_checkin_access(
