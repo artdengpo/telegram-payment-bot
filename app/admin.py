@@ -555,6 +555,7 @@ def create_admin_router() -> Router:
     async def admin_menu(
         message: Message,
         state: FSMContext,
+        settings: Settings,
     ) -> None:
         """Главное меню администратора."""
 
@@ -564,7 +565,12 @@ def create_admin_router() -> Router:
             "АДМИНИСТРАТИВНАЯ ПАНЕЛЬ\n\n"
             "Выберите раздел, чтобы посмотреть функции бота, "
             "команды и примеры их использования.",
-            reply_markup=admin_dashboard_keyboard(),
+            reply_markup=admin_dashboard_keyboard(
+                include_staff=(
+                    message.from_user is not None
+                    and message.from_user.id in settings.admin_ids
+                ),
+            ),
         )
 
     @router.message(Command("stats"))

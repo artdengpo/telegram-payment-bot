@@ -10,7 +10,6 @@ from aiogram.types import CallbackQuery, Message
 
 from app.database import Database
 from app.keyboards import (
-    CALLBACK_MY_TICKETS,
     CALLBACK_USER_HELP,
     CALLBACK_USER_MENU,
     user_menu_keyboard,
@@ -81,71 +80,6 @@ def create_menu_router() -> Router:
             callback.message,
             db,
             callback.from_user.id,
-        )
-
-    @router.callback_query(
-        F.data == CALLBACK_MY_TICKETS
-    )
-    async def open_my_tickets(
-        callback: CallbackQuery,
-        state: FSMContext,
-        db: Database,
-    ) -> None:
-        """Показывает билеты пользователя."""
-
-        if not isinstance(callback.message, Message):
-            await callback.answer(
-                "Сообщение недоступно.",
-                show_alert=True,
-            )
-            return
-
-        await state.clear()
-        await callback.answer()
-
-        items = await db.get_user_tickets(
-            callback.from_user.id,
-        )
-
-        if not items:
-            await callback.message.answer(
-                "🎟 <b>Мои билеты</b>\n\n"
-                "Пока нет оплаченных билетов.\n"
-                "После подтверждения оплаты они появятся здесь.",
-                parse_mode=ParseMode.HTML,
-                reply_markup=user_menu_keyboard(),
-            )
-            return
-
-        await callback.message.answer(
-            f"🎟 <b>Ваши билеты: {len(items)}</b>",
-            parse_mode=ParseMode.HTML,
-        )
-
-        for item in items:
-            full_name = " ".join(
-                str(value)
-                for value in (
-                    item.get("last_name"),
-                    item.get("first_name"),
-                    item.get("patronymic"),
-                )
-                if value
-            )
-
-            await callback.message.answer(
-                "🎟 <b>Электронный билет</b>\n\n"
-                f"Заказ: №{item['order_id']}\n"
-                f"Участник: {html.escape(full_name)}\n"
-                f"Билет: №{item['position']}\n"
-                f"Номер: <code>{html.escape(str(item['ticket_code']))}</code>\n\n"
-                "Сохраните номер билета для входа.",
-                parse_mode=ParseMode.HTML,
-            )
-
-        await callback.message.answer(
-            "Для дальнейших действий вернитесь в главное меню:",
-            reply_markup=user_menu_keyboard(),
         )
 
     @router.callback_query(

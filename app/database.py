@@ -554,6 +554,41 @@ class Database:
 
         return dict(row) if row is not None else None
 
+    async def update_user_consent(
+        self,
+        tg_id: int,
+        consent_version: str,
+        consent_at: str,
+    ) -> bool:
+        """Обновляет версию и время согласия существующего пользователя."""
+
+        if not consent_version or len(consent_version) > 50:
+            raise ValueError("Некорректная версия согласия")
+
+        if not consent_at or len(consent_at) > 64:
+            raise ValueError("Некорректное время согласия")
+
+        async with self._lock:
+            connection = self.conn
+
+            try:
+                await connection.execute("BEGIN IMMEDIATE")
+
+                cursor = await connection.execute(
+                    "UPDATE users SET consent_version = ?, consent_at = ? "
+                    "WHERE tg_id = ?",
+                    (consent_version, consent_at, tg_id),
+                )
+                updated = cursor.rowcount
+                await cursor.close()
+
+                await connection.commit()
+                return updated == 1
+
+            except Exception:
+                await connection.rollback()
+                raise
+
     async def delete_user(
         self,
         tg_id: int,
@@ -569,6 +604,37 @@ class Database:
                     "DELETE FROM users WHERE tg_id = ?",
                     (tg_id,),
                 )
+
+                # Справочник Telegram-профилей не связан внешним ключом
+                # с users. Проверяем наличие служебных таблиц, поскольку
+                # Database может использоваться отдельно от staff middleware.
+                async with connection.execute(
+                    "SELECT name FROM sqlite_master "
+                    "WHERE type = 'table' "
+                    "AND name IN ('telegram_users', 'staff')"
+                ) as cursor:
+                    support_tables = {
+                        row["name"]
+                        for row in await cursor.fetchall()
+                    }
+
+                if "telegram_users" in support_tables:
+                    if "staff" in support_tables:
+                        await _execute(
+                            connection,
+                            "DELETE FROM telegram_users "
+                            "WHERE tg_id = ? "
+                            "AND NOT EXISTS ("
+                            "SELECT 1 FROM staff WHERE staff.tg_id = ?"
+                            ")",
+                            (tg_id, tg_id),
+                        )
+                    else:
+                        await _execute(
+                            connection,
+                            "DELETE FROM telegram_users WHERE tg_id = ?",
+                            (tg_id,),
+                        )
 
                 await connection.commit()
 
@@ -772,6 +838,8 @@ class Database:
             "pa.position, pa.last_name, pa.first_name, pa.patronymic "
             "FROM payments p "
             "LEFT JOIN participants pa ON pa.id = p.participant_id "
+                    "AND pa.order_id = p.order_id "
+                    "AND pa.order_id = p.order_id "
             "WHERE p.id = ? AND p.tg_id = ?"
         )
 
@@ -1018,37 +1086,61 @@ class Database:
                     await connection.rollback()
                     return None
 
-                ticket_code = None
+                # Платёж без корректно связанного участника нельзя
+                # подтверждать: иначе деньги будут учтены без билета.
+                if (
+                    payment["participant_id"] is None
+                    or payment["position"] is None
+                ):
+                    await connection.rollback()
+                    return None
 
-                if payment["participant_id"] is not None:
-                    ticket_code = (
-                        "TEST-" if test_mode else "TKT-"
-                    ) + secrets.token_hex(5).upper()
+                ticket_code = (
+                    "TEST-" if test_mode else "TKT-"
+                ) + secrets.token_hex(5).upper()
 
-                    await connection.execute(
-                        "UPDATE participants SET "
-                        "ticket_status = 'issued', "
-                        "ticket_code = ? "
-                        "WHERE id = ?",
-                        (
-                            ticket_code,
-                            payment["participant_id"],
-                        ),
-                    )
+                participant_cursor = await connection.execute(
+                    "UPDATE participants SET "
+                    "ticket_status = 'issued', "
+                    "ticket_code = ? "
+                    "WHERE id = ? "
+                    "AND order_id = ? "
+                    "AND ticket_status = 'not_issued' "
+                    "AND ticket_code IS NULL",
+                    (
+                        ticket_code,
+                        payment["participant_id"],
+                        payment["order_id"],
+                    ),
+                )
 
-                await connection.execute(
+                if participant_cursor.rowcount != 1:
+                    await participant_cursor.close()
+                    await connection.rollback()
+                    return None
+
+                await participant_cursor.close()
+
+                payment_cursor = await connection.execute(
                     "UPDATE payments SET "
                     "status = 'paid', "
                     "paid_at = ?, "
                     "receipt_status = 'approved', "
                     "payment_provider = ? "
-                    "WHERE id = ?",
+                    "WHERE id = ? AND status = 'pending'",
                     (
                         _now_utc(),
                         "test" if test_mode else "manual",
                         payment_id,
                     ),
                 )
+
+                if payment_cursor.rowcount != 1:
+                    await payment_cursor.close()
+                    await connection.rollback()
+                    return None
+
+                await payment_cursor.close()
 
                 order_id = payment["order_id"]
 

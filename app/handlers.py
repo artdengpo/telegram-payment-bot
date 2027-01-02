@@ -398,9 +398,45 @@ def create_user_router() -> Router:
             )
             return
 
-        if await db.has_user(message.from_user.id):
-            await state.clear()
+        existing_user = await db.get_user(message.from_user.id)
 
+        if existing_user is not None:
+            accepted_version = str(
+                existing_user.get("consent_version") or ""
+            )
+
+            if accepted_version != settings.consent_version:
+                await state.clear()
+                await state.update_data(
+                    source=existing_user["source"],
+                    consent_renewal=True,
+                )
+                await state.set_state(Registration.consent)
+
+                await message.answer(
+                    "Политика обработки персональных данных обновилась. "
+                    "Перед продолжением необходимо принять новую версию."
+                )
+                await message.answer(
+                    "Перед оформлением заявки нужно согласие "
+                    "на обработку персональных данных.\n\n"
+                    f"<b>Оператор:</b> {html.escape(settings.operator_name)}\n\n"
+                    "<b>Данные:</b> фамилия, имя, отчество (если указано), "
+                    "номер телефона, e-mail и Telegram ID.\n\n"
+                    "<b>Цель:</b> оформление заявки, связь с вами, "
+                    "организация участия и учёт оплаты.\n\n"
+                    "Порядок обработки, сроки хранения и отзыв согласия "
+                    "описаны в политике по кнопке ниже.\n\n"
+                    f"Версия согласия: {html.escape(settings.consent_version)}\n\n"
+                    "Нажмите «Согласен», чтобы продолжить.",
+                    parse_mode=ParseMode.HTML,
+                    reply_markup=consent_keyboard(
+                        settings.privacy_policy_url,
+                    ),
+                )
+                return
+
+            await state.clear()
             await message.answer(
                 "Ваши данные уже сохранены.\n"
                 "Что хотите сделать?",
@@ -498,6 +534,8 @@ def create_user_router() -> Router:
     async def consent_yes(
         callback: CallbackQuery,
         state: FSMContext,
+        db: Database,
+        settings: Settings,
     ) -> None:
         if not isinstance(callback.message, Message):
             await callback.answer(
@@ -516,11 +554,38 @@ def create_user_router() -> Router:
             )
             return
 
+        consent_at = datetime.now(
+            timezone.utc
+        ).isoformat(timespec="seconds")
+
+        if data.get("consent_renewal") is True:
+            updated = await db.update_user_consent(
+                callback.from_user.id,
+                settings.consent_version,
+                consent_at,
+            )
+
+            if not updated:
+                await state.clear()
+                await callback.answer(
+                    "Не удалось обновить согласие. Начните заново.",
+                    show_alert=True,
+                )
+                return
+
+            await state.clear()
+            await callback.answer("Новая версия согласия принята.")
+            await remove_inline_keyboard(callback.message)
+            await callback.message.answer(
+                "Спасибо! Согласие обновлено. Ваши данные сохранены.",
+                reply_markup=user_menu_keyboard(),
+            )
+            return
+
         await state.update_data(
             consent_accepted=True,
-            consent_at=datetime.now(
-                timezone.utc
-            ).isoformat(timespec="seconds"),
+            consent_version=settings.consent_version,
+            consent_at=consent_at,
         )
 
         await state.set_state(
@@ -770,6 +835,7 @@ def create_user_router() -> Router:
             "first_name",
             "phone",
             "consent_accepted",
+            "consent_version",
             "consent_at",
         }
 
@@ -798,7 +864,7 @@ def create_user_router() -> Router:
                 phone=data["phone"],
                 email=email,
                 source=data["source"],
-                consent_version="1",
+                consent_version=data["consent_version"],
                 consent_at=data["consent_at"],
             )
 
@@ -1396,41 +1462,6 @@ def create_user_router() -> Router:
             db,
             message.from_user.id,
         )
-
-    # --------------------------------------------------------
-    # ПРОСМОТР ВЫДАННЫХ БИЛЕТОВ
-    # --------------------------------------------------------
-
-    @router.message(Command("tickets"))
-    async def tickets(
-        message: Message,
-        db: Database,
-    ) -> None:
-        if message.from_user is None:
-            return
-
-        items = await db.get_user_tickets(
-            message.from_user.id,
-        )
-
-        if not items:
-            await message.answer(
-                "Пока нет оплаченных билетов."
-            )
-            return
-
-        for item in items:
-            full_name = participant_full_name(item)
-
-            await message.answer(
-                "🎟 <b>Ваш билет</b>\n\n"
-                f"Заказ: №{item['order_id']}\n"
-                f"Участник: {html.escape(full_name)}\n"
-                f"Билет: №{item['position']}\n"
-                f"Номер: <code>{html.escape(item['ticket_code'])}</code>\n\n"
-                "Сохраните этот номер для входа.",
-                parse_mode=ParseMode.HTML,
-            )
 
     # --------------------------------------------------------
     # НАЧАЛО ОТПРАВКИ ЧЕКА

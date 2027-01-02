@@ -20,6 +20,7 @@ from app.staff_access import (
     list_staff,
     remove_staff,
     resolve_telegram_user,
+    has_admin_access,
 )
 
 
@@ -83,12 +84,11 @@ PAGES = {
         "/staff_remove @username\n"
         "Или по числовому ID:\n"
         "/staff_remove 123456789\n\n"
-        "Важно: после обновления человек должен открыть нашего бота "
-        "и отправить /start. Если он уже запускал бота раньше, "
-        "попроси его отправить /start ещё раз. После этого "
-        "бот запомнит актуальный username. Telegram не позволяет боту "
-        "искать любого человека по нику, поэтому поиск работает по "
-        "пользователям, которые уже писали боту.\n\n"
+        "Важно: поиск по username работает только для зарегистрированных "
+        "покупателей и сотрудников, чьи профили уже есть в реестре. "
+        "Нового сотрудника сначала добавь по числовому Telegram ID. "
+        "После того как он откроет бота, бот обновит его username. "
+        "Telegram не позволяет искать произвольных пользователей по нику.\n\n"
         "Если у человека нет username, используй числовой ID.\n\n"
         "Основные администраторы из ADMIN_IDS защищены от удаления.\n\n"
         "Доступ к управлению сотрудниками: владелец проекта."
@@ -168,8 +168,11 @@ PAGES = {
 }
 
 
-def admin_dashboard_keyboard() -> InlineKeyboardMarkup:
-    """Главное меню справочной панели."""
+def admin_dashboard_keyboard(
+    *,
+    include_staff: bool = True,
+) -> InlineKeyboardMarkup:
+    """Главное меню панели с учётом права управления сотрудниками."""
 
     rows = [
         [
@@ -191,12 +194,26 @@ def admin_dashboard_keyboard() -> InlineKeyboardMarkup:
                 text="👥 Сотрудники",
                 callback_data="adminhub:staff",
             ),
+        ] if include_staff else [
+            InlineKeyboardButton(
+                text="🎟 Билеты и вход",
+                callback_data="adminhub:tickets",
+            ),
+            InlineKeyboardButton(
+                text="⚙️ Настройки",
+                callback_data="adminhub:settings",
+            ),
         ],
         [
             InlineKeyboardButton(
                 text="⚙️ Настройки",
                 callback_data="adminhub:settings",
             ),
+            InlineKeyboardButton(
+                text="📊 Статистика и отчёты",
+                callback_data="adminhub:reports",
+            ),
+        ] if include_staff else [
             InlineKeyboardButton(
                 text="📊 Статистика и отчёты",
                 callback_data="adminhub:reports",
@@ -348,17 +365,22 @@ class StaffInput(StatesGroup):
 
 
 class AdminDashboardAccess:
-    """Проверка владельца панели и личного чата."""
+    """Проверка административной роли и личного чата."""
 
     async def __call__(
         self,
         callback: CallbackQuery,
         settings: Settings,
+        db: Database,
     ) -> bool:
         return (
-            callback.from_user.id in settings.admin_ids
-            and isinstance(callback.message, Message)
+            isinstance(callback.message, Message)
             and callback.message.chat.type == ChatType.PRIVATE
+            and await has_admin_access(
+                db,
+                callback.from_user.id,
+                settings,
+            )
         )
 
 
@@ -381,8 +403,11 @@ async def _show_staff_menu(
         "Здесь можно посмотреть сотрудников, выдать роль проверяющего "
         "или администратора и отозвать доступ.\n\n"
         "Для добавления подойдёт числовой Telegram ID или @username.\n"
-        "Чтобы найти человека по username, он должен хотя бы один раз "
-        "открыть бота и нажать /start.",
+        "Поиск по username доступен для зарегистрированных покупателей "
+        "и сотрудников, которые уже взаимодействовали с ботом. "
+        "Для нового человека используй числовой Telegram ID; после "
+        "назначения роли его username появится при следующем обращении "
+        "к боту.",
         reply_markup=_staff_keyboard(),
     )
 
@@ -489,6 +514,16 @@ def create_admin_dashboard_router() -> Router:
             callback.data or ""
         ).split(":", 1)[1]
 
+        if (
+            action == "staff"
+            or action.startswith("staff:")
+        ) and callback.from_user.id not in settings.admin_ids:
+            await callback.answer(
+                "Управлять сотрудниками может только владелец проекта.",
+                show_alert=True,
+            )
+            return
+
         message = callback.message
 
         if action == "home":
@@ -498,7 +533,9 @@ def create_admin_dashboard_router() -> Router:
                 "АДМИНИСТРАТИВНАЯ ПАНЕЛЬ\n\n"
                 "Выберите нужный раздел. Внутри каждого раздела "
                 "есть описание команд и инструменты управления.",
-                reply_markup=admin_dashboard_keyboard(),
+                reply_markup=admin_dashboard_keyboard(
+                    include_staff=callback.from_user.id in settings.admin_ids,
+                ),
             )
 
             await callback.answer()
