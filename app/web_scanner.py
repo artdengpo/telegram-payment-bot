@@ -8,6 +8,7 @@ import os
 import re
 import time
 
+from collections import deque
 from pathlib import Path
 from urllib.parse import parse_qsl
 
@@ -76,6 +77,7 @@ def validate_telegram_init_data(
             init_data,
             keep_blank_values=True,
             strict_parsing=True,
+            max_num_fields=64,
         )
 
         # Повторяющиеся ключи делают интерпретацию initData неоднозначной.
@@ -136,7 +138,11 @@ def validate_telegram_init_data(
 
         user_id = user_data.get("id")
 
-        if isinstance(user_id, bool) or not isinstance(user_id, int):
+        if (
+            isinstance(user_id, bool)
+            or not isinstance(user_id, int)
+            or user_id <= 0
+        ):
             return None
 
         return user_id
@@ -197,6 +203,9 @@ def create_scanner_app(
     app = web.Application(
         client_max_size=16 * 1024,
     )
+
+    # Ограничение частоты проверок для каждого авторизованного сотрудника.
+    checkin_attempts: dict[int, deque[float]] = {}
 
     # -----------------------------------------------------
     # ПУБЛИЧНЫЙ САЙТ
@@ -353,6 +362,26 @@ def create_scanner_app(
                 },
                 status=403,
             )
+
+        now = time.monotonic()
+        attempts = checkin_attempts.setdefault(
+            admin_id,
+            deque(),
+        )
+
+        while attempts and now - attempts[0] >= 60:
+            attempts.popleft()
+
+        if len(attempts) >= 120:
+            return web.json_response(
+                {
+                    "status": "error",
+                    "message": "Слишком много проверок. Подождите минуту.",
+                },
+                status=429,
+            )
+
+        attempts.append(now)
 
         if code.startswith("TEST-"):
             return web.json_response({
