@@ -772,6 +772,7 @@ class Database:
             "pa.position, pa.last_name, pa.first_name, pa.patronymic "
             "FROM payments p "
             "LEFT JOIN participants pa ON pa.id = p.participant_id "
+                    "AND pa.order_id = p.order_id "
             "WHERE p.id = ? AND p.tg_id = ?"
         )
 
@@ -1018,37 +1019,61 @@ class Database:
                     await connection.rollback()
                     return None
 
-                ticket_code = None
+                # Платёж без корректно связанного участника нельзя
+                # подтверждать: иначе деньги будут учтены без билета.
+                if (
+                    payment["participant_id"] is None
+                    or payment["position"] is None
+                ):
+                    await connection.rollback()
+                    return None
 
-                if payment["participant_id"] is not None:
-                    ticket_code = (
-                        "TEST-" if test_mode else "TKT-"
-                    ) + secrets.token_hex(5).upper()
+                ticket_code = (
+                    "TEST-" if test_mode else "TKT-"
+                ) + secrets.token_hex(5).upper()
 
-                    await connection.execute(
-                        "UPDATE participants SET "
-                        "ticket_status = 'issued', "
-                        "ticket_code = ? "
-                        "WHERE id = ?",
-                        (
-                            ticket_code,
-                            payment["participant_id"],
-                        ),
-                    )
+                participant_cursor = await connection.execute(
+                    "UPDATE participants SET "
+                    "ticket_status = 'issued', "
+                    "ticket_code = ? "
+                    "WHERE id = ? "
+                    "AND order_id = ? "
+                    "AND ticket_status = 'not_issued' "
+                    "AND ticket_code IS NULL",
+                    (
+                        ticket_code,
+                        payment["participant_id"],
+                        payment["order_id"],
+                    ),
+                )
 
-                await connection.execute(
+                if participant_cursor.rowcount != 1:
+                    await participant_cursor.close()
+                    await connection.rollback()
+                    return None
+
+                await participant_cursor.close()
+
+                payment_cursor = await connection.execute(
                     "UPDATE payments SET "
                     "status = 'paid', "
                     "paid_at = ?, "
                     "receipt_status = 'approved', "
                     "payment_provider = ? "
-                    "WHERE id = ?",
+                    "WHERE id = ? AND status = 'pending'",
                     (
                         _now_utc(),
                         "test" if test_mode else "manual",
                         payment_id,
                     ),
                 )
+
+                if payment_cursor.rowcount != 1:
+                    await payment_cursor.close()
+                    await connection.rollback()
+                    return None
+
+                await payment_cursor.close()
 
                 order_id = payment["order_id"]
 
