@@ -6,6 +6,7 @@ import logging
 import re
 
 from aiogram import Bot, F, Router
+from aiogram.enums import ChatType
 from aiogram.filters import Command
 from aiogram.types import BufferedInputFile, CallbackQuery, Message
 
@@ -164,8 +165,68 @@ async def send_ticket_files(
     )
 
 
+async def _deliver_user_tickets(
+    message: Message,
+    bot: Bot,
+    db: Database,
+    settings: Settings,
+    tg_id: int,
+) -> None:
+    """Повторно отправляет пользователю все выданные билеты."""
+
+    tickets = await db.get_user_tickets(tg_id)
+
+    if not tickets:
+        await message.answer(
+            "🎟 <b>Мои билеты</b>\n\n"
+            "Пока нет оплаченных билетов.\n"
+            "После подтверждения оплаты они появятся здесь.",
+            parse_mode="HTML",
+            reply_markup=user_menu_keyboard(),
+        )
+        return
+
+    await message.answer(
+        f"Найдено оплаченных билетов: {len(tickets)}.\n"
+        "Отправляю файлы PDF и PNG."
+    )
+
+    sent = 0
+    failed = 0
+
+    for ticket in tickets:
+        try:
+            await send_ticket_files(
+                bot,
+                tg_id,
+                ticket,
+                db,
+                settings,
+            )
+
+            sent += 1
+
+        except Exception as error:
+            logger.error(
+                "Не удалось повторно отправить билет: %s",
+                type(error).__name__,
+            )
+
+            failed += 1
+
+            await message.answer(
+                fallback_ticket_text(ticket)
+            )
+
+    await message.answer(
+        f"Готово. Успешно отправлено билетов: {sent}. "
+        f"Не удалось отправить: {failed}.",
+        reply_markup=user_menu_keyboard(),
+    )
+
+
 def create_ticket_delivery_router() -> Router:
-    """Создаёт маршрутизатор PDF/PNG-билетов и тестовой выдачи."""
+    """Создаёт маршрутизатор повторной выдачи PDF/PNG-билетов."""
 
     router = Router(name="ticket_delivery")
 
