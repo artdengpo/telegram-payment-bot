@@ -36,3 +36,6 @@ jobs:
 
       - name: Test exports and Mini App security
         run: python -m test.check_security
+
+      - name: Test router conflicts
+        run: python -m test.check_router_conflicts
