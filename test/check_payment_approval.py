@@ -118,13 +118,13 @@ class PaymentApprovalTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(int(row["total"]), 1)
 
     async def test_existing_ticket_prevents_payment_approval(self) -> None:
-        async with self.db.conn.execute(
+        cursor = await self.db.conn.execute(
             "UPDATE participants SET "
             "ticket_status = 'issued', ticket_code = ? "
             "WHERE order_id = ?",
             ("TKT-AAAAAAAAAA", self.order_id),
-        ):
-            pass
+        )
+        await cursor.close()
         await self.db.conn.commit()
 
         ticket = await self.db.approve_payment(
