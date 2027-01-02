@@ -301,6 +301,7 @@ BOT_TEST_MODE=false
 python -m compileall -q app test
 python -m test.check_payment_approval
 python -m test.check_security
+python -m test.check_router_conflicts
 ```
 
 Проверки включают:
@@ -310,7 +311,8 @@ python -m test.check_security
 - запрет подтверждать платёж без свободного участника;
 - обновление версии согласия;
 - нейтрализацию Formula Injection в CSV/XLSX;
-- проверку подписи Mini App и отказ для времени из будущего/дублирующихся ключей.
+- проверку подписи Mini App и отказ для времени из будущего/дублирующихся ключей;
+- отсутствие повторных обработчиков `/testpay`, подтверждения платежа и выдачи билетов.
 
 GitHub Actions запускает эти проверки при push в рабочую ветку и при pull request в `main`.
 
