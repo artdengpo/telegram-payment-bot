@@ -1,7 +1,11 @@
 """Интерактивная справочная панель администратора."""
 
+from html import escape
+
 from aiogram import F, Router
 from aiogram.enums import ChatType
+from aiogram.fsm.context import FSMContext
+from aiogram.fsm.state import State, StatesGroup
 from aiogram.types import (
     CallbackQuery,
     InlineKeyboardButton,
@@ -10,6 +14,13 @@ from aiogram.types import (
 )
 
 from app.config import Settings
+from app.database import Database
+from app.staff_access import (
+    add_staff,
+    list_staff,
+    remove_staff,
+    resolve_telegram_user,
+)
 
 
 PAGES = {
@@ -62,20 +73,24 @@ PAGES = {
     "staff": (
         "👥 СОТРУДНИКИ И ДОСТУПЫ\n\n"
         "/staff\n"
-        "Показывает список добавленных сотрудников и их роли.\n\n"
-        "/staff_add TELEGRAM_ID checker\n"
-        "Добавляет проверяющего.\n"
-        "Пример: /staff_add 123456789 checker\n\n"
-        "/staff_add TELEGRAM_ID admin\n"
-        "Добавляет администратора.\n"
-        "Пример: /staff_add 123456789 admin\n\n"
-        "/staff_remove TELEGRAM_ID\n"
-        "Удаляет сотруднику доступ.\n"
-        "Пример: /staff_remove 123456789\n\n"
-        "Telegram ID — числовой идентификатор аккаунта. "
-        "Его нужно проверить перед выдачей доступа.\n\n"
-        "Основные администраторы, указанные в ADMIN_IDS, "
-        "не должны удаляться через список сотрудников.\n\n"
+        "Показывает список сотрудников, их username, Telegram ID и роли.\n\n"
+        "Добавить проверяющего по username:\n"
+        "/staff_add @username checker\n\n"
+        "Добавить администратора по username:\n"
+        "/staff_add @username admin\n\n"
+        "Вместо @username можно указать числовой Telegram ID.\n\n"
+        "Удалить доступ по username:\n"
+        "/staff_remove @username\n"
+        "Или по числовому ID:\n"
+        "/staff_remove 123456789\n\n"
+        "Важно: после обновления человек должен открыть нашего бота "
+        "и отправить /start. Если он уже запускал бота раньше, "
+        "попроси его отправить /start ещё раз. После этого "
+        "бот запомнит актуальный username. Telegram не позволяет боту "
+        "искать любого человека по нику, поэтому поиск работает по "
+        "пользователям, которые уже писали боту.\n\n"
+        "Если у человека нет username, используй числовой ID.\n\n"
+        "Основные администраторы из ADMIN_IDS защищены от удаления.\n\n"
         "Доступ к управлению сотрудниками: владелец проекта."
     ),
     "settings": (
@@ -139,9 +154,13 @@ PAGES = {
         "/checkticket CODE — проверить билет по коду.\n\n"
         "КОМАНДЫ УПРАВЛЕНИЯ СОТРУДНИКАМИ\n"
         "/staff — список сотрудников.\n"
-        "/staff_add ID checker — добавить проверяющего.\n"
-        "/staff_add ID admin — добавить администратора.\n"
-        "/staff_remove ID — удалить доступ сотрудника.\n\n"
+        "/staff_add @username checker — добавить проверяющего.\n"
+        "/staff_add @username admin — добавить администратора.\n"
+        "/staff_remove @username — удалить доступ.\n"
+        "Вместо @username можно указывать числовой ID.\n\n"
+        "Чтобы добавить человека по username, после обновления он должен "
+        "отправить боту /start. Если он уже запускал бота раньше, "
+        "попроси отправить /start ещё раз.\n\n"
         "Команды доступны только тем ролям, которым выданы "
         "соответствующие права. Некоторые функции могут зависеть "
         "от настроек проекта и тестового режима."
@@ -191,7 +210,9 @@ def admin_dashboard_keyboard() -> InlineKeyboardMarkup:
         ],
     ]
 
-    return InlineKeyboardMarkup(inline_keyboard=rows)
+    return InlineKeyboardMarkup(
+        inline_keyboard=rows,
+    )
 
 
 def _page_keyboard() -> InlineKeyboardMarkup:
@@ -213,6 +234,119 @@ def _page_keyboard() -> InlineKeyboardMarkup:
     )
 
 
+def _staff_keyboard() -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(
+        inline_keyboard=[
+            [
+                InlineKeyboardButton(
+                    text="📋 Список сотрудников",
+                    callback_data="adminhub:staff:list",
+                )
+            ],
+            [
+                InlineKeyboardButton(
+                    text="➕ Добавить проверяющего",
+                    callback_data="adminhub:staff:add:checker",
+                )
+            ],
+            [
+                InlineKeyboardButton(
+                    text="➕ Добавить администратора",
+                    callback_data="adminhub:staff:add:admin",
+                )
+            ],
+            [
+                InlineKeyboardButton(
+                    text="⬅️ К разделам",
+                    callback_data="adminhub:home",
+                )
+            ],
+        ]
+    )
+
+
+def _staff_list_keyboard(
+    staff: list[dict],
+) -> InlineKeyboardMarkup:
+    rows = []
+
+    for item in staff:
+        if item.get("from_env"):
+            continue
+
+        username = item.get("username")
+
+        title = (
+            f"@{username}"
+            if username
+            else str(item["tg_id"])
+        )
+
+        rows.append(
+            [
+                InlineKeyboardButton(
+                    text=f"🗑 Удалить {title}",
+                    callback_data=(
+                        f"adminhub:staff:remove:{item['tg_id']}"
+                    ),
+                )
+            ]
+        )
+
+    rows.append(
+        [
+            InlineKeyboardButton(
+                text="⬅️ Назад",
+                callback_data="adminhub:staff",
+            ),
+            InlineKeyboardButton(
+                text="🏠 Разделы",
+                callback_data="adminhub:home",
+            ),
+        ]
+    )
+
+    return InlineKeyboardMarkup(
+        inline_keyboard=rows,
+    )
+
+
+def _staff_cancel_keyboard() -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(
+        inline_keyboard=[
+            [
+                InlineKeyboardButton(
+                    text="✖️ Отмена",
+                    callback_data="adminhub:staff:cancel",
+                )
+            ]
+        ]
+    )
+
+
+def _staff_remove_confirmation_keyboard(
+    tg_id: int,
+) -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(
+        inline_keyboard=[
+            [
+                InlineKeyboardButton(
+                    text="✅ Да, удалить",
+                    callback_data=f"adminhub:staff:confirm:{tg_id}",
+                ),
+                InlineKeyboardButton(
+                    text="✖️ Отмена",
+                    callback_data="adminhub:staff:list",
+                ),
+            ]
+        ]
+    )
+
+
+class StaffInput(StatesGroup):
+    waiting_identifier = State()
+
+
 class AdminDashboardAccess:
     """Проверка владельца панели и личного чата."""
 
@@ -228,12 +362,122 @@ class AdminDashboardAccess:
         )
 
 
+def _is_owner_message(
+    message: Message,
+    settings: Settings,
+) -> bool:
+    return (
+        message.from_user is not None
+        and message.from_user.id in settings.admin_ids
+        and message.chat.type == ChatType.PRIVATE
+    )
+
+
+async def _show_staff_menu(
+    message: Message,
+) -> None:
+    await message.edit_text(
+        "👥 УПРАВЛЕНИЕ СОТРУДНИКАМИ\n\n"
+        "Здесь можно посмотреть сотрудников, выдать роль проверяющего "
+        "или администратора и отозвать доступ.\n\n"
+        "Для добавления подойдёт числовой Telegram ID или @username.\n"
+        "Чтобы найти человека по username, он должен хотя бы один раз "
+        "открыть бота и нажать /start.",
+        reply_markup=_staff_keyboard(),
+    )
+
+
+async def _show_staff_list(
+    message: Message,
+    db: Database,
+    settings: Settings,
+) -> None:
+    staff = await list_staff(
+        db,
+        settings,
+    )
+
+    if not staff:
+        text = (
+            "📋 СПИСОК СОТРУДНИКОВ\n\n"
+            "Пока никого не добавили."
+        )
+
+    else:
+        lines = [
+            "📋 СПИСОК СОТРУДНИКОВ",
+            "",
+        ]
+
+        for item in staff:
+            role = (
+                "Администратор"
+                if item["role"] == "admin"
+                else "Проверяющий"
+            )
+
+            username = (
+                f"@{item['username']}"
+                if item.get("username")
+                else "username пока неизвестен"
+            )
+
+            first_name = " ".join(
+                filter(
+                    None,
+                    [
+                        item.get("first_name"),
+                        item.get("last_name"),
+                    ],
+                )
+            )
+
+            first_name = escape(first_name)
+
+            display_name = (
+                f"\nИмя: {first_name}"
+                if first_name
+                else ""
+            )
+
+            source = (
+                "\nИсточник: .env (удаление здесь недоступно)"
+                if item.get("from_env")
+                else ""
+            )
+
+            lines.append(
+                f"• {role}\n"
+                f"{username}\n"
+                f"ID: <code>{item['tg_id']}</code>"
+                f"{display_name}{source}"
+            )
+
+        text = "\n\n".join(lines)
+
+    await message.edit_text(
+        text,
+        reply_markup=_staff_list_keyboard(staff),
+        parse_mode="HTML",
+    )
+
+
 def create_admin_dashboard_router() -> Router:
     router = Router(name="admin_dashboard")
-    router.callback_query.filter(AdminDashboardAccess())
 
-    @router.callback_query(F.data.startswith("adminhub:"))
-    async def show_dashboard_page(callback: CallbackQuery) -> None:
+    router.callback_query.filter(
+        AdminDashboardAccess()
+    )
+
+    @router.callback_query(
+        F.data.startswith("adminhub:")
+    )
+    async def show_dashboard_page(
+        callback: CallbackQuery,
+        state: FSMContext,
+        db: Database,
+        settings: Settings,
+    ) -> None:
         if not isinstance(callback.message, Message):
             await callback.answer(
                 "Сообщение недоступно.",
@@ -241,16 +485,172 @@ def create_admin_dashboard_router() -> Router:
             )
             return
 
-        action = (callback.data or "").split(":", 1)[1]
+        action = (
+            callback.data or ""
+        ).split(":", 1)[1]
+
+        message = callback.message
 
         if action == "home":
-            await callback.message.edit_text(
+            await state.clear()
+
+            await message.edit_text(
                 "АДМИНИСТРАТИВНАЯ ПАНЕЛЬ\n\n"
                 "Выберите нужный раздел. Внутри каждого раздела "
-                "есть описание команд и примеры их использования.",
+                "есть описание команд и инструменты управления.",
                 reply_markup=admin_dashboard_keyboard(),
             )
+
             await callback.answer()
+            return
+
+        if action == "staff":
+            await state.clear()
+
+            await _show_staff_menu(message)
+
+            await callback.answer()
+            return
+
+        if action == "staff:list":
+            await state.clear()
+
+            await _show_staff_list(
+                message,
+                db,
+                settings,
+            )
+
+            await callback.answer()
+            return
+
+        if action in {
+            "staff:add:checker",
+            "staff:add:admin",
+        }:
+            role = action.rsplit(":", 1)[1]
+
+            await state.clear()
+            await state.update_data(
+                staff_role=role,
+            )
+
+            await state.set_state(
+                StaffInput.waiting_identifier,
+            )
+
+            role_name = (
+                "проверяющего"
+                if role == "checker"
+                else "администратора"
+            )
+
+            await message.edit_text(
+                f"➕ ДОБАВЛЕНИЕ: {role_name.upper()}\n\n"
+                "Отправь числовой Telegram ID или @username.\n\n"
+                "Пример: @sgghasuhg\n"
+                "Или: 123456789\n\n"
+                "Чтобы найти человека по username, он должен предварительно "
+                "открыть бота и нажать /start. Telegram не предоставляет "
+                "поиск произвольных пользователей по username.",
+                reply_markup=_staff_cancel_keyboard(),
+            )
+
+            await callback.answer()
+            return
+
+        if action == "staff:cancel":
+            await state.clear()
+
+            await _show_staff_menu(message)
+
+            await callback.answer(
+                "Добавление отменено."
+            )
+            return
+
+        if action.startswith("staff:remove:"):
+            try:
+                tg_id = int(
+                    action.rsplit(":", 1)[1]
+                )
+
+            except ValueError:
+                await callback.answer(
+                    "Некорректный ID.",
+                    show_alert=True,
+                )
+                return
+
+            staff = await list_staff(
+                db,
+                settings,
+            )
+
+            target = next(
+                (
+                    item
+                    for item in staff
+                    if item["tg_id"] == tg_id
+                ),
+                None,
+            )
+
+            if target is None or target.get("from_env"):
+                await callback.answer(
+                    "Сотрудник не найден или управляется через .env.",
+                    show_alert=True,
+                )
+                return
+
+            label = (
+                f"@{target['username']}"
+                if target.get("username")
+                else str(tg_id)
+            )
+
+            await message.edit_text(
+                f"Удалить доступ сотрудника {label}?\n\n"
+                f"Telegram ID: <code>{tg_id}</code>",
+                reply_markup=(
+                    _staff_remove_confirmation_keyboard(tg_id)
+                ),
+                parse_mode="HTML",
+            )
+
+            await callback.answer()
+            return
+
+        if action.startswith("staff:confirm:"):
+            try:
+                tg_id = int(
+                    action.rsplit(":", 1)[1]
+                )
+
+                deleted = await remove_staff(
+                    db,
+                    tg_id,
+                    settings,
+                )
+
+            except (ValueError, TypeError) as error:
+                await callback.answer(
+                    str(error),
+                    show_alert=True,
+                )
+                return
+
+            await _show_staff_list(
+                message,
+                db,
+                settings,
+            )
+
+            await callback.answer(
+                "Доступ удалён."
+                if deleted
+                else "Сотрудник уже отсутствует."
+            )
             return
 
         page = PAGES.get(action)
@@ -262,10 +662,128 @@ def create_admin_dashboard_router() -> Router:
             )
             return
 
-        await callback.message.edit_text(
+        await state.clear()
+
+        await message.edit_text(
             page,
             reply_markup=_page_keyboard(),
         )
+
         await callback.answer()
+
+    @router.message(
+        StaffInput.waiting_identifier,
+        F.text,
+    )
+    async def finish_staff_add(
+        message: Message,
+        state: FSMContext,
+        db: Database,
+        settings: Settings,
+    ) -> None:
+        if not _is_owner_message(message, settings):
+            await state.clear()
+            return
+
+        data = await state.get_data()
+
+        role = data.get("staff_role")
+        identifier = (message.text or "").strip()
+
+        if role not in {"checker", "admin"}:
+            await state.clear()
+
+            await message.answer(
+                "Состояние добавления устарело. "
+                "Открой раздел «Сотрудники» заново."
+            )
+            return
+
+        resolved = await resolve_telegram_user(
+            db,
+            identifier,
+        )
+
+        if resolved is None:
+            await message.answer(
+                "Не нашёл этот username или он давно не обновлялся.\n\n"
+                "Попроси человека открыть нашего бота и нажать /start, "
+                "затем повтори ввод. Если у него нет username, "
+                "отправь его числовой ID.",
+                reply_markup=_staff_cancel_keyboard(),
+            )
+            return
+
+        tg_id = int(resolved["tg_id"])
+
+        try:
+            await add_staff(
+                db,
+                tg_id,
+                role,
+                message.from_user.id,
+                settings,
+            )
+
+        except ValueError as error:
+            await message.answer(
+                str(error),
+                reply_markup=_staff_cancel_keyboard(),
+            )
+            return
+
+        await state.clear()
+
+        role_name = (
+            "администратор"
+            if role == "admin"
+            else "проверяющий"
+        )
+
+        username = (
+            f"@{resolved['username']}"
+            if resolved.get("username")
+            else "username не указан"
+        )
+
+        name = " ".join(
+            filter(
+                None,
+                [
+                    resolved.get("first_name"),
+                    resolved.get("last_name"),
+                ],
+            )
+        )
+
+        name = escape(name)
+
+        name_line = (
+            f"\nИмя: {name}"
+            if name
+            else ""
+        )
+
+        await message.answer(
+            f"✅ Сотрудник добавлен.\n\n"
+            f"Роль: {role_name}\n"
+            f"Пользователь: {username}{name_line}\n"
+            f"Telegram ID: <code>{tg_id}</code>",
+            reply_markup=_staff_keyboard(),
+            parse_mode="HTML",
+        )
+
+    @router.message(
+        StaffInput.waiting_identifier
+    )
+    async def staff_add_wrong_input(
+        message: Message,
+        settings: Settings,
+    ) -> None:
+        if _is_owner_message(message, settings):
+            await message.answer(
+                "Отправь username текстом (например, @name) "
+                "или числовой ID."
+            )
 
     return router

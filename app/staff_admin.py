@@ -1,7 +1,4 @@
-
-"""Управление сотрудниками бота."""
-
-from datetime import datetime, timezone
+"""Команды управления сотрудниками."""
 
 from aiogram import Router
 from aiogram.filters import Command
@@ -9,12 +6,21 @@ from aiogram.types import Message
 
 from app.config import Settings
 from app.database import Database
+from app.staff_access import (
+    add_staff,
+    list_staff,
+    remove_staff,
+    resolve_telegram_user,
+)
 
 
 def create_staff_admin_router() -> Router:
     router = Router(name="staff_admin")
 
-    async def is_owner(message: Message, settings: Settings) -> bool:
+    def is_owner(
+        message: Message,
+        settings: Settings,
+    ) -> bool:
         return (
             message.from_user is not None
             and message.from_user.id in settings.admin_ids
@@ -27,49 +33,59 @@ def create_staff_admin_router() -> Router:
         db: Database,
         settings: Settings,
     ) -> None:
-        if not await is_owner(message, settings):
+        if not is_owner(message, settings):
             return
 
-        async with db._lock:
-            async with db.conn.execute(
-                "SELECT tg_id, role, added_by, created_at "
-                "FROM staff ORDER BY role, tg_id"
-            ) as cursor:
-                rows = await cursor.fetchall()
+        staff = await list_staff(db, settings)
 
-        if not rows:
+        if not staff:
             await message.answer(
-                "Список сотрудников пока пуст.\n\n"
-                "Добавить проверяющего:\n"
-                "/staff_add ID checker\n\n"
-                "Добавить администратора:\n"
-                "/staff_add ID admin"
+                "Список сотрудников пока пуст."
             )
             return
 
-        lines = ["СОТРУДНИКИ", ""]
+        lines = [
+            "👥 СОТРУДНИКИ",
+            "",
+        ]
 
-        for row in rows:
-            role_name = (
+        for item in staff:
+            role = (
                 "Администратор"
-                if row["role"] == "admin"
+                if item["role"] == "admin"
                 else "Проверяющий"
             )
+
+            username = (
+                f"@{item['username']}"
+                if item.get("username")
+                else "username неизвестен"
+            )
+
+            source = (
+                " (из .env)"
+                if item.get("from_env")
+                else ""
+            )
+
             lines.append(
-                f"ID: {row['tg_id']}\n"
-                f"Роль: {role_name}\n"
-                f"Добавил: {row['added_by']}\n"
+                f"{role}{source}\n"
+                f"{username}\n"
+                f"ID: {item['tg_id']}"
             )
 
         lines.append(
-            "Добавить сотрудника:\n"
-            "/staff_add ID checker\n"
-            "/staff_add ID admin\n\n"
-            "Удалить доступ:\n"
-            "/staff_remove ID"
+            "\nДобавить:\n"
+            "/staff_add @username checker\n"
+            "или\n"
+            "/staff_add 123456789 admin\n\n"
+            "Удалить:\n"
+            "/staff_remove @username"
         )
 
-        await message.answer("\n".join(lines))
+        await message.answer(
+            "\n\n".join(lines)
+        )
 
     @router.message(Command("staff_add"))
     async def add_staff_command(
@@ -77,60 +93,55 @@ def create_staff_admin_router() -> Router:
         db: Database,
         settings: Settings,
     ) -> None:
-        if not await is_owner(message, settings):
+        if not is_owner(message, settings):
             return
 
         parts = (message.text or "").split()
 
         if len(parts) != 3:
             await message.answer(
-                "Формат команды:\n"
-                "/staff_add TELEGRAM_ID checker\n"
+                "Формат:\n"
+                "/staff_add @username checker\n"
                 "или\n"
-                "/staff_add TELEGRAM_ID admin"
+                "/staff_add 123456789 admin"
+            )
+            return
+
+        identifier = parts[1]
+        role = parts[2].lower()
+
+        if role not in {"checker", "admin"}:
+            await message.answer(
+                "Роль должна быть checker или admin."
+            )
+            return
+
+        resolved = await resolve_telegram_user(
+            db,
+            identifier,
+        )
+
+        if resolved is None:
+            await message.answer(
+                "Пользователь по этому username не найден "
+                "или username давно не обновлялся.\n\n"
+                "Попроси человека открыть нашего бота "
+                "и нажать /start, затем повтори команду."
             )
             return
 
         try:
-            tg_id = int(parts[1])
-        except ValueError:
-            await message.answer("Telegram ID должен быть числом.")
-            return
-
-        role = parts[2].lower()
-
-        if tg_id <= 0:
-            await message.answer("Telegram ID должен быть положительным числом.")
-            return
-
-        if role not in {"checker", "admin"}:
-            await message.answer(
-                "Неизвестная роль. Используй checker или admin."
+            await add_staff(
+                db,
+                int(resolved["tg_id"]),
+                role,
+                message.from_user.id,
+                settings,
             )
+
+        except ValueError as error:
+            await message.answer(str(error))
             return
-
-        if tg_id in settings.admin_ids:
-            await message.answer(
-                "Этот пользователь уже является владельцем бота."
-            )
-            return
-
-        added_by = message.from_user.id
-        created_at = datetime.now(timezone.utc).isoformat(
-            timespec="seconds"
-        )
-
-        async with db._lock:
-            await db.conn.execute(
-                "INSERT INTO staff (tg_id, role, added_by, created_at) "
-                "VALUES (?, ?, ?, ?) "
-                "ON CONFLICT(tg_id) DO UPDATE SET "
-                "role = excluded.role, "
-                "added_by = excluded.added_by, "
-                "created_at = excluded.created_at",
-                (tg_id, role, added_by, created_at),
-            )
-            await db.conn.commit()
 
         role_name = (
             "администратор"
@@ -138,10 +149,15 @@ def create_staff_admin_router() -> Router:
             else "проверяющий"
         )
 
+        username = (
+            f"@{resolved['username']}"
+            if resolved.get("username")
+            else "без username"
+        )
+
         await message.answer(
-            f"Сотрудник добавлен.\n"
-            f"Telegram ID: {tg_id}\n"
-            f"Роль: {role_name}"
+            f"✅ Добавлен {role_name}: {username}\n"
+            f"Telegram ID: {resolved['tg_id']}"
         )
 
     @router.message(Command("staff_remove"))
@@ -150,50 +166,51 @@ def create_staff_admin_router() -> Router:
         db: Database,
         settings: Settings,
     ) -> None:
-        if not await is_owner(message, settings):
+        if not is_owner(message, settings):
             return
 
         parts = (message.text or "").split()
 
         if len(parts) != 2:
             await message.answer(
-                "Формат команды:\n"
-                "/staff_remove TELEGRAM_ID"
+                "Формат:\n"
+                "/staff_remove @username\n"
+                "или\n"
+                "/staff_remove 123456789"
+            )
+            return
+
+        resolved = await resolve_telegram_user(
+            db,
+            parts[1],
+        )
+
+        if resolved is None:
+            await message.answer(
+                "Не нашёл этот username или он давно не обновлялся.\n"
+                "Попроси пользователя открыть бота и нажать /start."
             )
             return
 
         try:
-            tg_id = int(parts[1])
-        except ValueError:
-            await message.answer("Telegram ID должен быть числом.")
-            return
-
-        if tg_id <= 0:
-            await message.answer("Некорректный Telegram ID.")
-            return
-
-        if tg_id in settings.admin_ids:
-            await message.answer(
-                "Нельзя удалить владельца бота через эту команду."
+            deleted = await remove_staff(
+                db,
+                int(resolved["tg_id"]),
+                settings,
             )
-            return
 
-        async with db._lock:
-            cursor = await db.conn.execute(
-                "DELETE FROM staff WHERE tg_id = ?",
-                (tg_id,),
-            )
-            deleted = cursor.rowcount
-            await cursor.close()
-            await db.conn.commit()
+        except ValueError as error:
+            await message.answer(str(error))
+            return
 
         if deleted:
             await message.answer(
-                f"Доступ сотрудника {tg_id} удалён."
+                f"✅ Доступ пользователя "
+                f"{resolved['tg_id']} удалён."
             )
         else:
             await message.answer(
-                f"Сотрудник {tg_id} не найден."
+                "Такой сотрудник не найден."
             )
 
     return router

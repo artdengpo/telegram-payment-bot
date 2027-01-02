@@ -1,4 +1,3 @@
-
 """Точка входа Telegram-бота."""
 
 import asyncio
@@ -23,9 +22,10 @@ from app.handlers import (
 )
 from app.menu import create_menu_router
 from app.receipt_admin import create_receipt_admin_router
-from app.staff_access import ensure_staff_table
-from app.staff_admin import create_staff_admin_router
-from app.staff_access import ensure_staff_table
+from app.staff_access import (
+    TelegramUserRegistryMiddleware,
+    ensure_staff_table,
+)
 from app.staff_admin import create_staff_admin_router
 from app.ticket_checkin import create_ticket_checkin_router
 from app.ticket_delivery import create_ticket_delivery_router
@@ -98,6 +98,7 @@ def create_dispatcher(
     dispatcher["settings"] = settings
     dispatcher["db"] = db
 
+    # Ограничение частоты сообщений.
     dispatcher.message.outer_middleware(
         ThrottleMiddleware(),
     )
@@ -106,11 +107,19 @@ def create_dispatcher(
         ThrottleMiddleware(),
     )
 
+    # Запоминание username пользователей при личном общении с ботом.
+    dispatcher.message.outer_middleware(
+        TelegramUserRegistryMiddleware(),
+    )
+
+    dispatcher.callback_query.outer_middleware(
+        TelegramUserRegistryMiddleware(),
+    )
+
     dispatcher.errors.register(on_error)
 
     dispatcher.include_router(create_admin_router())
     dispatcher.include_router(create_admin_dashboard_router())
-    dispatcher.include_router(create_staff_admin_router())
     dispatcher.include_router(create_staff_admin_router())
     dispatcher.include_router(create_ticket_delivery_router())
     dispatcher.include_router(create_ticket_checkin_router())
@@ -135,9 +144,8 @@ async def run() -> None:
 
     try:
         await db.connect()
-        await ensure_staff_table(db)
 
-        # Отдельная таблица ролей сотрудников.
+        # Создаём таблицы ролей и Telegram-пользователей.
         # Существующие заявки, оплаты и билеты не затрагиваются.
         await ensure_staff_table(db)
 
