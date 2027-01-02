@@ -786,6 +786,7 @@ class Database:
             "FROM payments p "
             "LEFT JOIN participants pa ON pa.id = p.participant_id "
                     "AND pa.order_id = p.order_id "
+                    "AND pa.order_id = p.order_id "
             "WHERE p.id = ? AND p.tg_id = ?"
         )
 
