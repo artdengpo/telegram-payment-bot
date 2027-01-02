@@ -22,7 +22,11 @@ from app.web_scanner import validate_telegram_init_data
 BOT_TOKEN = "123456:TEST_TOKEN_FOR_UNIT_TESTS"
 
 
-def make_init_data(\n    *,\n    auth_date: int | None = None,\n    user_id: int = 123456789,\n) -> str:
+def make_init_data(
+    *,
+    auth_date: int | None = None,
+    user_id: int = 123456789,
+) -> str:
     values = {
         "auth_date": str(auth_date or int(time.time())),
         "query_id": "AAEAAExample",
