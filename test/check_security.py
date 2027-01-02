@@ -1,7 +1,7 @@
 """Регрессионные проверки экспорта и Telegram Mini App.
 
 Запуск из корня проекта:
-    python test/check_security.py
+    python -m test.check_security
 """
 
 import csv
