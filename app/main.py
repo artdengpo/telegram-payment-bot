@@ -107,7 +107,7 @@ def create_dispatcher(
         ThrottleMiddleware(),
     )
 
-    # Запоминание username пользователей при личном общении с ботом.
+    # Реестр обновляется только для зарегистрированных пользователей и сотрудников.
     dispatcher.message.outer_middleware(
         TelegramUserRegistryMiddleware(),
     )
